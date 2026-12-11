@@ -36,6 +36,12 @@ versions were dropped so there is one of each.)
                          newest session first; price_check Sunday 12:00 compares every stored close with NSE's.
     intraday_completeness 16 Nov 2026 (owner item 18)  16:15 IST on market days: alert when fewer than 95% of the
                          universe have 15-minute bars for a session (data/completeness.py)
+    dhan_token_evening   11 Dec 2026  18:10 IST every day: tools/dhan_token_refresh.py (EVENING). From 18:00 a token
+                         must last past tomorrow's 18:00, so this run replaces it while it still works and a refused
+                         code leaves the night and the 06:30 / 08:00 / 09:00 timer runs to recover before 09:15 (the
+                         token used to expire at the 06:30 run itself: 11 Dec, 4 codes refused = Dhan down all
+                         morning). With a Dhan Web token it renews early (RenewToken, no login code), as at 06:30.
+                         A no-op on the viewer. Off with config "dhan_token_evening": {"enabled": false}.
 
 Switches (atip_data/config.json):
     "sip_enabled": true, "sip_time": "09:30"
@@ -160,6 +166,16 @@ def schedule_jobs(schedule, run_job) -> list:
             out.append(f"intraday_completeness daily {t} IST (market days; alert under {dc['min_share']:.0%})")
     except Exception as e:
         log.warning(f"  instrument master / pre-open gate / completeness jobs not scheduled: {e}")
+    # 11 Dec 2026: the evening Dhan token renewal (tools/dhan_token_refresh.py EVENING; see the module docstring)
+    if (cfg.get("dhan_token_evening") or {}).get("enabled", True):
+        try:
+            from ops.dhan_token import _refresh_tool
+            eh, em = _refresh_tool().EVENING
+            t = f"{eh:02d}:{em:02d}"
+            schedule.every().day.at(t).do(run_job, "dhan_token_evening", dhan_token_evening_run)
+            out.append(f"dhan_token_evening daily {t} IST (Dhan token renewed before tomorrow's trading day)")
+        except Exception as e:
+            log.warning(f"  evening Dhan token renewal not scheduled: {e}")
     # 16 Nov 2026 (owner): seven years of NSE's CM Bhavcopy kept locally (data/bhavcopy_history.py), newest first and
     # inside a time budget -- one job at a time runs here, so a long download would hold up the evening re-score.
     try:
@@ -175,6 +191,15 @@ def schedule_jobs(schedule, run_job) -> list:
     except Exception as e:
         log.warning(f"  NSE Bhavcopy archive not scheduled: {e}")
     return out
+
+
+def dhan_token_evening_run() -> dict:
+    """tools/dhan_token_refresh.py in its own process; a no-op when the token already lasts past tomorrow's 18:00,
+    and on the view-only server (ops/preopen_health._renew_token). A failure is NOT_RENEWED, not FAILED: the tool
+    has told the owner already (Telegram + the token banner), so run_job does not send a second alert."""
+    from ops.preopen_health import _renew_token
+    r = _renew_token()
+    return {"status": "SUCCESS" if r["ok"] else "NOT_RENEWED", "reason": r["detail"]}
 
 
 def instrument_master_run() -> dict:

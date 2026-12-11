@@ -166,7 +166,7 @@ def test_a_run_sends_two_codes_then_tells_the_owner(monkeypatch, tmp_path):
     sent = _dhan(dtr, monkeypatch, [{"message": "Invalid TOTP"}] * 3)
     assert dtr.main() == 1
     assert len([s for s in sent if isinstance(s, str)]) == dtr.TRIES_PER_RUN == 2
-    assert dtr.rejected_today() == 2
+    assert dtr.rejected_in_a_row() == 2
     (title, body, ok), = dtr.alerts
     assert title == "Dhan token not refreshed" and not ok
     assert "Invalid TOTP (code 2 of 2)" in body and "cannot trade" in body and "web.dhan.co" in body
@@ -176,31 +176,32 @@ def test_a_run_sends_two_codes_then_tells_the_owner(monkeypatch, tmp_path):
 def test_another_answer_is_not_retried(monkeypatch, tmp_path):
     dtr, _ = _sandbox(tmp_path, monkeypatch, dict(PIN_TOTP))
     sent = _dhan(dtr, monkeypatch, [{"message": "Token can be generated once every 2 minutes."}])
-    assert dtr.main() == 1 and len(sent) == 1 and dtr.rejected_today() == 0
+    assert dtr.main() == 1 and len(sent) == 1 and dtr.rejected_in_a_row() == 0
 
 
-def test_the_days_runs_stop_at_four_rejected_codes(monkeypatch, tmp_path):
-    """Dhan locks the TOTP login after 5 wrong codes in a row: the runs share a day's count of 4."""
+def test_the_runs_stop_at_four_rejected_codes_in_a_row(monkeypatch, tmp_path):
+    """Dhan locks the TOTP login after 5 wrong codes in a row: the runs share a count of 4."""
     dtr, _ = _sandbox(tmp_path, monkeypatch, dict(PIN_TOTP))
     _log_today(dtr, "generateAccessToken failed: HTTP 200 Invalid TOTP (code 1 of 2)",
                "generateAccessToken failed: HTTP 200 Invalid TOTP (code 2 of 2)",
                "generateAccessToken failed: HTTP 200 Invalid TOTP (code 1 of 2)")
     sent = _dhan(dtr, monkeypatch, [{"message": "Invalid TOTP"}] * 2)
     assert dtr.main() == 1 and len(sent) == 1, "only one code left today"
-    assert dtr.rejected_today() == 4
+    assert dtr.rejected_in_a_row() == 4
     sent.clear()
     assert dtr.main() == 1 and sent == [], "no code at all once 4 were rejected"
-    assert "no login code sent: Dhan has rejected 4 today" in dtr.LOG.read_text()
-    assert "No more automatic tries today: Dhan has rejected 4 codes" in dtr.alerts[-1][1]
+    assert "no login code sent: Dhan has rejected 4 in a row" in dtr.LOG.read_text()
+    assert "No more automatic tries: Dhan has rejected 4 codes in a row" in dtr.alerts[-1][1]
+    assert "saved by hand" in dtr.alerts[-1][1]
 
 
-def test_a_success_resets_the_count_and_yesterday_does_not_count(monkeypatch, tmp_path):
+def test_a_success_resets_the_count_and_yesterdays_refusals_still_count(monkeypatch, tmp_path):
     dtr, _ = _sandbox(tmp_path, monkeypatch, {})
     _log_today(dtr, "generateAccessToken failed: HTTP 200 Invalid TOTP", "OK: new Dhan token saved via x",
                "generateAccessToken failed: HTTP 200 Invalid TOTP")
-    assert dtr.rejected_today() == 1
+    assert dtr.rejected_in_a_row() == 1
     dtr.LOG.write_text("2026-01-01 06:30:00  generateAccessToken failed: HTTP 200 Invalid TOTP\n")
-    assert dtr.rejected_today() == 0
+    assert dtr.rejected_in_a_row() == 1, "Dhan's lockout counts wrong codes in a row, not a day's"
 
 
 def test_a_token_that_lasts_the_day_is_left_alone(monkeypatch, tmp_path):
@@ -221,7 +222,8 @@ def test_lasts_the_day_means_past_18_00_today(monkeypatch, tmp_path):
     assert not dtr.lasts_the_day("c", _jwt(datetime(2026, 10, 30, 6, 30, 5)), now=at_0630), "yesterday's token"
     assert not dtr.lasts_the_day("c", _jwt(datetime(2026, 10, 30, 15, 0)), now=datetime(2026, 10, 30, 8, 0))
     assert dtr.lasts_the_day("c", _jwt(datetime(2026, 10, 31, 6, 30)), now=datetime(2026, 10, 30, 8, 0))
-    assert dtr.lasts_the_day("c", _jwt(datetime(2026, 10, 31, 6, 30)), now=datetime(2026, 10, 30, 20, 0))
+    assert not dtr.lasts_the_day("c", _jwt(datetime(2026, 10, 31, 6, 30)), now=datetime(2026, 10, 30, 20, 0)), \
+        "from 18:00 a token must last past tomorrow's 18:00"
     assert not dtr.lasts_the_day("c", "not-a-jwt", now=at_0630), "no readable expiry: refresh as before"
     monkeypatch.setattr(dtr, "token_valid", lambda cid, tok: False)
     assert not dtr.lasts_the_day("c", _jwt(datetime(2026, 10, 31, 6, 30)), now=at_0630), "refused by Dhan"
@@ -231,7 +233,8 @@ def test_next_slot():
     dtr = _load()
     assert dtr.next_slot(datetime(2026, 10, 30, 6, 30)) == "08:00"
     assert dtr.next_slot(datetime(2026, 10, 30, 8, 30)) == "09:00"
-    assert dtr.next_slot(datetime(2026, 10, 30, 9, 0)) is None
+    assert dtr.next_slot(datetime(2026, 10, 30, 9, 0)) == "18:10", "ATIP's evening run"
+    assert dtr.next_slot(datetime(2026, 10, 30, 18, 10)) is None
 
 
 def test_a_success_after_a_failure_alert_says_so(monkeypatch, tmp_path):
@@ -293,7 +296,8 @@ def test_banner_a_missing_refused_or_capped_token(monkeypatch, tmp_path):
     s = _token_status(monkeypatch, tmp_path, _jwt(datetime(2026, 10, 29, 6, 30)), now,
                       log=["generateAccessToken failed: HTTP 200 Invalid TOTP"] * 4,
                       cfg={"dhan_access_token": "legacy"})
-    assert "will not try again today" in s["message"] and s["next_try"] is None
+    assert "will not try again until a token is saved by hand" in s["message"] and s["next_try"] is None
+    assert s["rejected_in_a_row"] == 4
     assert [f["cmd"] for f in s["fix"]] == [None] and "atip_data/config.json" in s["fix"][0]["text"]
 
 

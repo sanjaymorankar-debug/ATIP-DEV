@@ -6,7 +6,7 @@ and the owner is told on Telegram.
     dhan_token    Dhan's /v2/profile answers with ATIP's token (read-only). A refusal is DH-901 -- 29 Oct to
                   30 Oct the token was dead and nothing said so until the dashboard banner (ops/dhan_token.py).
                   On a failure the scheduled run starts tools/dhan_token_refresh.py (RenewToken, then PIN + TOTP;
-                  its own daily cap on rejected codes holds: Dhan locks the login after 5) and checks again.
+                  its own cap of 4 rejected codes in a row holds: Dhan locks the login after 5) and checks again.
     quote_feed    a REST quote for RELIANCE comes back with a last price, and its last trade is from the previous
                   session or later -- a quote stuck on an older day is a stale feed
     scrip_master  today's instrument master is stored (data/instruments.py, 08:00); a missing or older one is

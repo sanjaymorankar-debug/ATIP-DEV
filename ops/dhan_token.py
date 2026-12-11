@@ -7,8 +7,8 @@ status() reads local state only, so every open page can ask it each minute witho
   * the token's own expiry: Dhan's tokens are JWTs whose payload carries "exp" and "iat";
   * Dhan's last word on it: a DH-901 in portfolio_sync after the token was issued means Dhan
     refused it before its expiry;
-  * the log tools/dhan_token_refresh.py writes: the last attempt, the codes Dhan rejected today
-    and the next automatic try.
+  * the log tools/dhan_token_refresh.py writes: the last attempt, the codes Dhan rejected in a row
+    (since the last refresh or the saved token's issue) and the next automatic try.
 
     state   OK        works and lasts past 18:00 today (the trading day and the 16:45 post-market
                       run) -- or it is before the 06:30 refresh, which replaces yesterday's token
@@ -127,13 +127,13 @@ def status(now=None) -> dict:
         state = "OK" if exp else "UNKNOWN"
 
     last, last_ok = _log()
-    rejected = t.rejected_today()
-    left = t.MAX_REJECTED_A_DAY - rejected
+    rejected = t.rejected_in_a_row(iat)
+    left = t.MAX_REJECTED_IN_A_ROW - rejected
     nxt = t.next_slot(now) if left > 0 else None
     out = {"state": state, "severity": PROBLEM.get(state),
            "expires_at": exp.isoformat(timespec="minutes") if exp else None,
            "refused_at": refused.isoformat(timespec="minutes") if refused else None,
-           "last_attempt": last, "last_ok": last_ok, "rejected_today": rejected, "next_try": nxt,
+           "last_attempt": last, "last_ok": last_ok, "rejected_today": rejected, "rejected_in_a_row": rejected, "next_try": nxt,
            "message": None, "fix": []}
     if state not in PROBLEM:
         return out
@@ -150,10 +150,10 @@ def status(now=None) -> dict:
         at = datetime.strptime(last["at"], "%Y-%m-%d %H:%M")
         head += f" Last automatic refresh {at:%d %b %H:%M}: {last['message'].rstrip('.')}."
     if left <= 0:
-        head += (f" Dhan has rejected {rejected} login codes today, so ATIP will not try again today "
-                 "(Dhan locks the login after 5).")
+        head += (f" Dhan has rejected {rejected} login codes in a row, so ATIP will not try again until a token "
+                 "is saved by hand (Dhan locks the login after 5).")
     else:
-        head += f" Next automatic try at {nxt}." if nxt else " No more automatic tries today."
+        head += f" Next automatic try at {nxt}." if nxt else " Next automatic try tomorrow at 06:30."
     try:
         vaulted = t._vaulted(json.loads(t.CFG.read_text(encoding="utf-8")))
     except Exception:

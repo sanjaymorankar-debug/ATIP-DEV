@@ -9,6 +9,10 @@ Scheduled by:
            gets a token. A run whose token works and lasts past 18:00 today does nothing, so the
            08:00 / 09:00 / login runs only act when the 06:30 one did not.
   Windows  the scheduled task "ATIP_DhanTokenRefresh", daily at 08:00.
+  VPS      the systemd timer bkesari-atip-token-refresh.timer (06:30 / 08:00 / 09:00 IST, as the LaunchAgent), and
+           ATIP's own evening job at EVENING (pipeline/w39_jobs.py, 11 Dec 2026). From DAY_END on, a token must
+           last past DAY_END *tomorrow*, so the evening run replaces the token while it still works and a refused
+           code leaves the night and the three morning runs to recover before 09:15 -- not zero margin at 06:30.
 Stdlib only (the failure alert uses ATIP's alerts/telegram when it can be imported).
 
 Order of attempts:
@@ -19,8 +23,16 @@ Order of attempts:
      DHAN_PIN + DHAN_TOTP_SECRET in ATIP's secret store)
      Dhan sometimes answers a correct code with "Invalid TOTP" (8 of 16 mornings in Oct 2026,
      with the Mac's clock and the secret right), so a rejected code is retried with the next one:
-     TRIES_PER_RUN codes a run, and at most MAX_REJECTED_A_DAY rejected codes a day across all runs,
-     as Dhan locks the TOTP login after 5 wrong codes in a row.
+     TRIES_PER_RUN codes a run, and at most MAX_REJECTED_IN_A_ROW rejected codes in a row across all runs
+     and days, as Dhan locks the TOTP login after 5 wrong codes in a row (11 Dec 2026: the count used to restart
+     at midnight, so a day of 4 refusals could be followed by codes 5 and 6 at the next 06:30). The count restarts
+     after a successful refresh, or when the saved token was issued after the refusals (a token made by hand).
+     RenewToken is skipped for a token already past its expiry (Dhan answers 401); for a live token it is tried
+     first, as it renews a token made by hand at web.dhan.co without any login code.
+  Dhan Web tokens (docs.dhanhq.co "Renew Token": only tokens generated from Dhan Web, and only while active) are
+  renewed early -- once fewer than RENEW_WITHIN hours remain, i.e. at 06:30 and 18:10 -- so each renewal has
+  ~12 hours to spare and the chain never needs a login code. A PIN + TOTP token cannot be renewed (Dhan: HTTP 500
+  "not allowed for this token type"): while it still lasts past needed_until() no code is sent early.
 A run that leaves ATIP without a fresh token tells the owner (Telegram + the dashboard's alert
 list), with the next automatic try and how to save a token by hand.
 
@@ -34,7 +46,7 @@ Usage:  python tools/dhan_token_refresh.py [--check | --force]
 Exit 0 = token is valid/updated, 1 = failed.  Log: atip_data/dhan_token_refresh.log
 """
 import base64, hashlib, hmac, json, os, struct, sys, time, urllib.error, urllib.parse, urllib.request
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -42,9 +54,11 @@ CFG = ROOT / "atip_data" / "config.json"
 LOG = ROOT / "atip_data" / "dhan_token_refresh.log"
 
 SLOTS = ((6, 30), (8, 0), (9, 0))   # the LaunchAgent's runs (deploy/launchd/com.atip.dhan-token-refresh.plist)
-DAY_END = (18, 0)                   # a token that lasts past this needs no refresh today
+EVENING = (18, 10)                  # ATIP's evening run (pipeline/w39_jobs.py): after DAY_END, before 18:30
+DAY_END = (18, 0)                   # a token that lasts past this needs no refresh today (from it on: tomorrow's)
+RENEW_WITHIN = timedelta(hours=18)  # a Dhan Web token is renewed (RenewToken only) once fewer hours than this remain
 TRIES_PER_RUN = 2                   # login codes one run may send
-MAX_REJECTED_A_DAY = 4              # Dhan locks the TOTP login after 5 wrong codes in a row
+MAX_REJECTED_IN_A_ROW = 4           # Dhan locks the TOTP login after 5 wrong codes in a row
 REJECTED = "Invalid TOTP"
 
 
@@ -93,39 +107,81 @@ def expires_at(tok):
         return None
 
 
+def needed_until(now=None):
+    """Until when the token must work: today's DAY_END (the trading day and the 16:45 post-market run) -- or, from
+    DAY_END on, tomorrow's, so the evening run renews before the morning instead of the 06:30 run at the expiry."""
+    now = now or datetime.now()
+    end = now.replace(hour=DAY_END[0], minute=DAY_END[1], second=0, microsecond=0)
+    return end + timedelta(days=1) if now >= end else end
+
+
 def lasts_the_day(cid, tok, now=None):
-    """The token works and runs past today's DAY_END -- the trading day and the 16:45 post-market run --
-    so there is nothing to do. At 06:30 yesterday's 06:30 token is seconds from expiring."""
+    """The token works and runs past needed_until(now), so there is nothing to do. At 06:30 yesterday's 06:30
+    token is seconds from expiring; at 18:10 this morning's runs out before tomorrow's trading day ends."""
     now = now or datetime.now()
     exp = expires_at(tok) if tok else None
-    if not exp or exp <= max(now, now.replace(hour=DAY_END[0], minute=DAY_END[1], second=0, microsecond=0)):
+    if not exp or exp <= max(now, needed_until(now)):
         return False
     return token_valid(cid, tok)
 
 
-def _since_ok_today():
-    """Today's log lines after the last successful refresh."""
-    today, out = f"{datetime.now():%Y-%m-%d} ", []
+def renew_early(tok, now=None):
+    """Fewer than RENEW_WITHIN hours left: try RenewToken now, with hours to spare (it only renews an active token).
+    Between the 06:30 and 18:10 runs is ~12 h, and the next run after a renewal sees >21 h left, so twice a day."""
+    exp = expires_at(tok) if tok else None
+    return bool(exp) and exp - (now or datetime.now()) < RENEW_WITHIN
+
+
+def issued_at(tok):
+    """When the token was made (the JWT's "iat"). None if unreadable."""
+    try:
+        part = tok.split(".")[1]
+        return datetime.fromtimestamp(json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))["iat"])
+    except Exception:
+        return None
+
+
+def _at(line):
+    try:
+        return datetime.strptime(line[:19], "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return None
+
+
+def _since_ok(after=None):
+    """Log lines after the last successful refresh, on any day (Dhan's lockout counts wrong codes in a row, not a
+    day's), and after `after` when given -- when the saved token was issued: a token made since means a login worked."""
+    out = []
     try:
         lines = LOG.read_text(encoding="utf-8").splitlines()
     except OSError:
         return out
     for line in lines:
-        if line.startswith(today):
-            out = [] if "  OK: " in line else out + [line]
+        out = [] if "  OK: " in line else out + [line]
+    if after:
+        out = [line for line in out if (_at(line) or after) > after]
     return out
 
 
-def rejected_today():
-    """Login codes Dhan rejected today since the last successful refresh. Read back from the log, as
-    the runs share Dhan's lockout of 5 wrong codes in a row."""
-    return sum(REJECTED in line for line in _since_ok_today())
+def rejected_in_a_row(after=None):
+    """Login codes Dhan rejected since the last successful refresh (and since `after`, the saved token's issue time).
+    Read back from the log, as the runs share Dhan's lockout of 5 wrong codes in a row."""
+    return sum(REJECTED in line for line in _since_ok(after))
+
+
+def _saved_token_issued():
+    """When the saved token was issued, for rejected_in_a_row(); None when there is none or it cannot be read."""
+    try:
+        cfg = json.loads(CFG.read_text(encoding="utf-8"))
+        return issued_at(secret(cfg, "dhan_access_token", "DHAN_ACCESS_TOKEN"))
+    except Exception:
+        return None
 
 
 def next_slot(now=None):
-    """The next scheduled run today as "08:00", or None after the last one."""
+    """The next scheduled run today as "08:00" (the morning runs, then the evening one), or None after the last."""
     now = now or datetime.now()
-    later = [f"{h:02d}:{m:02d}" for h, m in SLOTS if (h, m) > (now.hour, now.minute)]
+    later = [f"{h:02d}:{m:02d}" for h, m in SLOTS + (EVENING,) if (h, m) > (now.hour, now.minute)]
     return later[0] if later else None
 
 
@@ -142,13 +198,18 @@ def generate(cid, pin, secret, tries=1):
     """A token from PIN + TOTP, sending up to `tries` codes: a code Dhan rejects as "Invalid TOTP" is
     followed by the next one, 30 seconds later. Any other answer ends the run's attempts."""
     for n in range(1, tries + 1):
+        sent = time.time()
         q = urllib.parse.urlencode({"dhanClientId": cid, "pin": pin, "totp": totp(secret)})
         s, b = http("POST", "https://auth.dhan.co/app/generateAccessToken?" + q)
+        # 11 Dec 2026: when the code went out and how long Dhan took (the log line's own time is the answer's)
+        when = (f" [sent {datetime.fromtimestamp(sent):%H:%M:%S}, {sent % 30:.0f} s into its 30-s window, "
+                f"answered in {time.time() - sent:.1f} s]")
         tok = b.get("accessToken")
         if tok:
+            log(f"generateAccessToken: code {n} accepted{when}")
             return tok
         why = b.get('message') or b.get('status') or b
-        log(f"generateAccessToken failed: HTTP {s} {why}" + (f" (code {n} of {tries})" if tries > 1 else ""))
+        log(f"generateAccessToken failed: HTTP {s} {why}" + (f" (code {n} of {tries})" if tries > 1 else "") + when)
         if REJECTED not in str(why) or n == tries:
             return None
         time.sleep(30 - time.time() % 30 + 2)          # into the next 30-second window: a fresh code
@@ -215,12 +276,12 @@ def failed():
         why = LOG.read_text(encoding="utf-8").splitlines()[-1][21:]       # the last message, after its timestamp
     except (OSError, IndexError):
         why = "unknown"
-    nxt, left = next_slot(), MAX_REJECTED_A_DAY - rejected_today()
+    nxt, left = next_slot(), MAX_REJECTED_IN_A_ROW - rejected_in_a_row(_saved_token_issued())
     if left <= 0:
-        then = (f"No more automatic tries today: Dhan has rejected {MAX_REJECTED_A_DAY} codes and locks "
-                "the login after 5.")
+        then = (f"No more automatic tries: Dhan has rejected {MAX_REJECTED_IN_A_ROW} codes in a row and locks "
+                "the login after 5. They start again after a token is saved by hand.")
     else:
-        then = f"Next automatic try at {nxt}." if nxt else "No more automatic tries today."
+        then = f"Next automatic try at {nxt}." if nxt else "Next automatic try tomorrow at 06:30."
     try:
         cfg = json.loads(CFG.read_text(encoding="utf-8"))
         exp = expires_at(secret(cfg, "dhan_access_token", "DHAN_ACCESS_TOKEN"))
@@ -249,21 +310,33 @@ def main():
     if "--check" in sys.argv:
         ok = bool(tok) and token_valid(cid, tok)
         log(f"token check: {'VALID' if ok else 'INVALID/EXPIRED'}"); return 0 if ok else 1
+    early = False
     if "--force" not in sys.argv and lasts_the_day(cid, tok):
-        log(f"token valid until {expires_at(tok):%d %b %H:%M}; nothing to do"); return 0
+        if not renew_early(tok):
+            log(f"token valid until {expires_at(tok):%d %b %H:%M}; nothing to do"); return 0
+        early = True                            # it lasts; a Dhan Web token is renewed now, while hours remain
 
-    new = renew(cid, tok) if tok else None
+    exp = expires_at(tok) if tok else None
+    if exp and exp <= datetime.now():           # 11 Dec 2026: RenewToken only renews a live token (401 otherwise)
+        log(f"token expired {exp:%d %b %H:%M}: RenewToken needs a live one, so PIN + TOTP")
+        new = None
+    else:
+        new = renew(cid, tok) if tok else None
     how = "RenewToken"
+    if not new and early:
+        log(f"token valid until {expires_at(tok):%d %b %H:%M}, past {needed_until():%d %b %H:%M}: not renewed early "
+            "(RenewToken renews Dhan Web tokens only); no login code needed yet")
+        return 0
     if not new:
         pin, sec = secret(cfg, "dhan_pin", "DHAN_PIN"), secret(cfg, "dhan_totp_secret", "DHAN_TOTP_SECRET")
         if not (pin and sec):
             log("RenewToken did not give a token and dhan_pin / dhan_totp_secret are not set "
                 "(config.json or DHAN_PIN / DHAN_TOTP_SECRET in the secret store) -- cannot auto-generate")
             failed(); return 1
-        rejected = rejected_today()
-        tries = min(TRIES_PER_RUN, MAX_REJECTED_A_DAY - rejected)
+        rejected = rejected_in_a_row(issued_at(tok) if tok else None)
+        tries = min(TRIES_PER_RUN, MAX_REJECTED_IN_A_ROW - rejected)
         if tries <= 0:
-            log(f"no login code sent: Dhan has rejected {rejected} today and locks the login after 5 in a row")
+            log(f"no login code sent: Dhan has rejected {rejected} in a row and locks the login after 5 in a row")
             failed(); return 1
         new, how = generate(cid, pin, sec, tries), "generateAccessToken"
     if not new:
@@ -272,7 +345,7 @@ def main():
         log(f"{how} returned a token that failed the profile check; config NOT changed")
         failed(); return 1
     where = save(cfg, new)
-    told = any("alert: Dhan token not refreshed" in line for line in _since_ok_today())
+    told = any("alert: Dhan token not refreshed" in line for line in _since_ok())
     log(f"OK: new Dhan token saved via {how} (to {where})")
     if told:
         exp = expires_at(new)

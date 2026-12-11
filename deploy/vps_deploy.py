@@ -83,6 +83,7 @@ NO_GO = [
     ("15:45", "16:15", "15:50 tick close-out and the 16:00 post-market RCA"),
     ("16:17", "16:25", "16:20 options settlement and the news-impact check"),
     ("16:42", "17:20", "16:45 post-market pipeline, its 16:48 data-quality check and the 17:00/17:10 slots"),
+    ("18:07", "18:15", "18:10 evening Dhan token renewal (a restart mid-login could lose a fresh token)"),
     ("18:27", "18:40", "18:30 post-market catch-up"),
     ("19:12", "19:35", "19:15 database backup, 19:30 late EOD and audit export"),
     ("19:42", "20:05", "19:45 alternative data and the 19:50 NSE Bhavcopy archive"),
