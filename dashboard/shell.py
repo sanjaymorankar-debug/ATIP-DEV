@@ -97,7 +97,7 @@ NAV = [
         ("Baskets & SIP", "/baskets", "Baskets and stock SIPs (paper)"),
         ("Execution lab", "/execution-lab", "Slippage, TCA and order-type experiments")]),
     ("sessions", "Sessions", "sessions", "/sessions", [
-        ("All sessions", "/sessions", "The ten sessions as mini-funds: gross vs actual P&L, cycles, floors"),
+        ("All sessions", "/sessions", "Every session as a mini-fund: gross vs actual P&L, cycles, floors"),
         ("Arms (A/B)", "/ab", "Each session's entry / exit arm, the breadth gate and the DUMMY broker-side orders")]),
     ("accounting", "Accounting", "accounting", "/accounting", [
         ("P&L by period", "/accounting?tab=pnl", "Today, this month and since start, checked against the ledger"),

@@ -218,7 +218,7 @@ def test_total_divided_by_the_amount_per_session_sets_how_many_run(paper):
     r = _do(sessions.setup_pools, 50000, total=250000)              # 5 sessions of 50,000; S6-S10 end
     assert r["sessions"] == ["S1", "S2", "S3", "S4", "S5"] and r["ended"] == ["S6", "S7", "S8", "S9", "S10"]
     assert [s["id"] for s in _do(sessions.list_sessions)["sessions"] if s["pool"]] == r["sessions"]
-    with pytest.raises(ValueError, match="at most 10"):
+    with pytest.raises(ValueError, match="only 10 exist"):         # 11 Dec 2026: the count is the sessions there are
         _do(sessions.setup_pools, 25000, total=300000)              # 12 sessions
     with pytest.raises(ValueError, match="less than one"):
         _do(sessions.setup_pools, 25000, total=20000)

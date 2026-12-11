@@ -22,7 +22,7 @@ import json
 import re
 from datetime import date
 
-TARGET = 10
+TARGET = 10                         # at least this many rows; every session counts (S11-S18 since 11 Dec 2026)
 SCORE_COLS = ("atip_score", "vpi", "mri", "rri", "zpi", "cri", "acs", "signal")
 _NOTE = re.compile(r"ATIP (\w+) (\d{4}-\d{2}-\d{2}), score ([\d.]+)(?:, ([A-Z-]+))?")
 
@@ -126,6 +126,11 @@ def board(conn, today: date | None = None, run_dry: bool = True) -> dict:
             e0 = float(pick["trigger"])
             note = (f"breakout {pick['signal_date']} {pick['symbol']}, buy {pick['trigger']}, "
                     f"stop {pick.get('stoploss')} after the buy")
+            # 11 Dec 2026: the row had no symbol / status, so a free retest session raised KeyError 'status' below and
+            # took the whole board (and /api/sessions/board) down -- likelier with six more retest sessions (S11-S18)
+            row.update(symbol=pick["symbol"], status="NEXT PICK" + (" (after the stop window)" if pick.get("held") else ""),
+                       entry=round(e0, 2), target=round(e0 * (1 + tp / 100), 2),
+                       stoploss=float(pick["stoploss"]) if pick.get("stoploss") else round(e0 * (1 - sp / 100), 2))
         elif pick and pick.get("type") == "PICKED":
             e0 = float(pick["price"])
             note = f"ATIP {pick['signal']} {pick['signal_date']}, score {pick['score']}, {pick.get('source')}"

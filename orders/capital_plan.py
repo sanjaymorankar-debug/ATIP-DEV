@@ -275,8 +275,9 @@ def guardrails(conn, cfg: dict, rows: list, h: dict) -> dict:
         lim = {}
     return {"cash_buffer": {"pct": cfg["cash_buffer_pct"], "rupees": h["buffer"]},
             "max_per_session": {"pct": cfg["max_session_pct"], "rupees": h["max_session"]},
-            "max_per_trade": "the session's own cash: a risk-budget arm risks 2.5 % of it at the stop "
-                             "(orders/arms.py); session orders are exempt from max_order_value "
+            "max_per_trade": "the session's own cash: every arm buys with all of it since 11 Dec 2026 (a risk-budget "
+                             "arm, if one is set by hand, risks its % at the stop; orders/arms.py); session orders are "
+                             "exempt from max_order_value "
                              f"(Rs {float(lim.get('max_order_value') or 0):,.0f}) but never exceed the session's cash",
             "max_per_trade_rupees": max((r["next_buy_value"] or 0) for r in rows) if rows else None,
             "max_open_positions": {"per_session": 1, "sessions": len(rows), "account": lim.get("max_open_positions")},

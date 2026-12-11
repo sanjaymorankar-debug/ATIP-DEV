@@ -26,7 +26,11 @@ it was bought with. Keys (absent = off / the session's own column):
                              cash x pct / stop%)), so it grows as the session compounds (owner 16 Nov 2026: 2.5 %, i.e.
                              Rs 625 on Rs 25,000 -- a 5 % stop buys Rs 12,500, and Rs 50,000 once the cash is Rs 1,00,000)
     risk_budget              a fixed rupee budget instead (the arms of 16 Nov 00:52 IST; it does not grow with the session)
-    min_buy_value            the smallest buy (Rs 10,000 for the risk-budget arms)
+                             WHOLE CASH (owner 11 Dec 2026, "every trade uses the session's whole cash"): no arm in ARMS
+                             sets either key any more, so every session's buy is its whole cash (pool_quantity, 100 %);
+                             value_cap still honours a key an arm is given by hand. whole_cash() takes the keys out of the
+                             arms already stored (orders/session_restructure.py runs it; dry run unless ack=True).
+    min_buy_value            the smallest buy (Rs 10,000 for the arms of 16 Nov)
     sector_cap               at most N open or queued positions per NSE industry across all sessions
     no_entry_after           no new CNC entry after HH:MM IST (default 14:45, KGF-03)
     max_intraday_drop_pct    a rank-fill pick is skipped when the LTP is this far under its signal close (default 1.5)
@@ -49,7 +53,8 @@ log = logging.getLogger("atip.arms")
 PREFIX = "arm:"
 NO_ENTRY_AFTER = "14:45"
 MAX_INTRADAY_DROP_PCT = 1.5
-RISK_BUDGET_PCT = 2.5          # of the session's cash: Rs 625 on Rs 25,000, compounding with the session
+RISK_BUDGET_PCT = 2.5          # 16 Nov 2026: of the session's cash at the stop; no default arm uses it since 11 Dec 2026
+SIZING_KEYS = ("risk_budget_pct", "risk_budget")   # whole_cash() removes these from a stored arm
 REENTRY_COOLDOWN_MIN = 375     # 09:15-15:30: a rank-fill session does not buy a stopped symbol again that day (23 Nov)
 GATE50 = {"metric": "breadth50", "min": 50}
 GATE20 = {"metric": "breadth20", "min": 50}
@@ -62,20 +67,20 @@ ARMS = {
            "strategy": "Rank-fill on ATIP score + breadth50 gate; stop max(3%, 1.5xATR14) capped 6%; trails 2% from +4%",
            "stop": {"type": "atr", "mult": 1.5, "min": 3.0, "max": 6.0},
            "trail": {"after": {"type": "pct", "value": 4.0}, "by": {"type": "pct", "value": 2.0}}, "hold_days": 15,
-           "risk_budget_pct": RISK_BUDGET_PCT, "min_buy_value": 10000.0},
+           "min_buy_value": 10000.0},
     "S2": {"label": "Buy zones (retest K2)", "entry": KITE_RETEST, "regime_gate": GATE50,
            "strategy": "Kite breakout-retest: resting buy at the breakout low, stop 5%, target 5%, 20 days; breadth50 gate",
            "stop": {"type": "pct", "value": 5.0}, "target_pct": 5.0, "max_days": 20,
-           "risk_budget_pct": RISK_BUDGET_PCT, "min_buy_value": 10000.0},
+           "min_buy_value": 10000.0},
     "S3": {"label": "Breakouts (retest K1)", "entry": KITE_RETEST, "regime_gate": GATE50,
            "strategy": "Kite breakout-retest: resting buy at the breakout low, stop 5%, target 10%, 20 days; breadth50 gate",
            "stop": {"type": "pct", "value": 5.0}, "target_pct": 10.0, "max_days": 20,
-           "risk_budget_pct": RISK_BUDGET_PCT, "min_buy_value": 10000.0},
+           "min_buy_value": 10000.0},
     "S4": {"label": "Swing (retest K4)", "entry": KITE_RETEST, "regime_gate": GATE50,
            "strategy": "Kite breakout-retest: resting buy at the breakout low, stop 5%, trails 3% from +5%, 40 days; breadth50 gate",
            "stop": {"type": "pct", "value": 5.0},
            "trail": {"after": {"type": "pct", "value": 5.0}, "by": {"type": "pct", "value": 3.0}}, "max_days": 40,
-           "risk_budget_pct": RISK_BUDGET_PCT, "min_buy_value": 10000.0},
+           "min_buy_value": 10000.0},
     "S5": {"label": "Control", "entry": RANK_FILL, "regime_gate": None,
            "strategy": "Control arm: today's rules (15 Nov) -- rank-fill on ATIP score, stop 2%, trails 1% from +3%, no gate",
            "stop": {"type": "pct", "value": 2.0},
@@ -85,25 +90,25 @@ ARMS = {
            "stop": {"type": "atr", "mult": 2.0, "min": 2.0, "max": 8.0},
            "trail": {"after": {"type": "atr", "mult": 2.0, "min": 2.0, "max": 8.0},
                      "by": {"type": "atr", "mult": 1.0, "min": 1.0, "max": 4.0}}, "hold_days": 15,
-           "risk_budget_pct": RISK_BUDGET_PCT, "min_buy_value": 10000.0},
+           "min_buy_value": 10000.0},
     "S7": {"label": "Wide-stop", "entry": RANK_FILL, "regime_gate": GATE50,
            "strategy": "Rank-fill on ATIP score + breadth50 gate; stop 4%; trails 2% from +4%",
            "stop": {"type": "pct", "value": 4.0},
            "trail": {"after": {"type": "pct", "value": 4.0}, "by": {"type": "pct", "value": 2.0}}, "hold_days": 15,
-           "risk_budget_pct": RISK_BUDGET_PCT, "min_buy_value": 10000.0},
+           "min_buy_value": 10000.0},
     "S8": {"label": "Sector", "entry": RANK_FILL, "regime_gate": GATE50, "sector_cap": 2,
            "strategy": "Rank-fill on ATIP score + breadth50 gate; at most 2 open per industry; stop 3%; trails 2% from +4%",
            "stop": {"type": "pct", "value": 3.0},
            "trail": {"after": {"type": "pct", "value": 4.0}, "by": {"type": "pct", "value": 2.0}}, "hold_days": 15,
-           "risk_budget_pct": RISK_BUDGET_PCT, "min_buy_value": 10000.0},
+           "min_buy_value": 10000.0},
     "S9": {"label": "Bracket 3/6", "entry": RANK_FILL, "regime_gate": GATE50,
            "strategy": "Rank-fill on ATIP score + breadth50 gate; fixed stop 3%, target 6% live from the fill",
            "stop": {"type": "pct", "value": 3.0}, "target_pct": 6.0,
-           "risk_budget_pct": RISK_BUDGET_PCT, "min_buy_value": 10000.0},
+           "min_buy_value": 10000.0},
     "S10": {"label": "Retest fast-gate", "entry": KITE_RETEST, "regime_gate": GATE20,
             "strategy": "Kite breakout-retest (K1 exits: stop 5%, target 10%, 20 days) behind the faster breadth20 gate",
             "stop": {"type": "pct", "value": 5.0}, "target_pct": 10.0, "max_days": 20,
-            "risk_budget_pct": RISK_BUDGET_PCT, "min_buy_value": 10000.0},
+            "min_buy_value": 10000.0},
 }
 
 
@@ -221,6 +226,30 @@ def clear_arm(conn, sid: str, reason: str = "") -> dict:
     sessions._event(conn, sid, "ARM", {"from": was, "to": None, "reason": reason})
     conn.commit()
     return {"session": sid, "arm": None, "was": was}
+
+
+def whole_cash(conn, ids=None, ack: bool = False,
+               reason: str = "owner 11 Dec 2026: every trade uses the session's whole cash") -> dict:
+    """Owner 11 Dec 2026: drop the risk-budget sizing (risk_budget_pct / risk_budget) from every stored arm (or `ids`), so
+    each session's next buy is its whole cash. Every other key of the arm -- entry, gate, stop, trail, target, days,
+    min_buy_value, sector cap -- is kept as it is; set_arm logs each change as an ARM session event. A trade already open
+    keeps its legs; an entry not sent yet is sized when it fires, so it buys with the whole cash from then on.
+    Dry run (what would change) unless ack=True."""
+    want = {str(i).upper() for i in ids} if ids else None
+    change = {sid: {k: a[k] for k in SIZING_KEYS if a.get(k) is not None}
+              for sid, a in sorted(all_arms(conn).items(), key=lambda kv: int(str(kv[0]).lstrip("S") or 0))
+              if isinstance(a, dict) and (want is None or sid in want) and any(a.get(k) is not None for k in SIZING_KEYS)}
+    if not ack:
+        return {"dry_run": True, "would_change": change}
+    done, skipped = [], {}
+    for sid, was in change.items():
+        try:
+            arm = {k: v for k, v in (get(conn, sid) or {}).items() if k not in SIZING_KEYS}
+            set_arm(conn, sid, arm, reason)
+            done.append({"session": sid, "removed": was})
+        except (ValueError, LookupError) as e:
+            skipped[sid] = str(e)
+    return {"dry_run": False, "changed": done, "skipped": skipped}
 
 
 def apply_defaults(conn, ids=None, reason: str = "KGF-13 A/B arms (owner prompt 15 Nov 2026)") -> dict:

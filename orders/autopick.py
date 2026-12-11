@@ -591,10 +591,12 @@ def run(conn=None, dry_run: bool = False, today: date | None = None, now=None) -
 
 
 def _retest_traded(conn, symbol: str, breakout_date) -> bool:
-    """A setup is traded once: a dummy of the same breakout that filled (or closed) is not bought again."""
+    """A setup is traded once: a dummy of the same breakout that filled (or closed) is not bought again -- nor one the
+    owner's re-pick switch cancelled (orders/algo_gtt.py, 11 Dec 2026), which would only rest at the same price again."""
     try:
         for r in conn.execute("SELECT setup FROM algo_dummy_gtt WHERE symbol = ? AND kind = 'BUY' "
-                              "AND status IN ('TRIGGERED', 'CLOSED')", (symbol,)).fetchall():
+                              "AND (status IN ('TRIGGERED', 'CLOSED') OR (status = 'CANCELLED' AND message LIKE ?))",
+                              (symbol, "Re-pick%")).fetchall():
             import json
             if json.loads(_row(r)["setup"] or "{}").get("breakoutDate") == breakout_date:
                 return True
@@ -620,11 +622,19 @@ def _pick_retest(conn, s: dict, arm: dict, busy: set, dry_run: bool, g: dict) ->
         return {"session": sid, "type": "WAITING", "status": "not_available",
                 "reason": "no breakout-retest setup in the latest scan" + (f" ({scan.get('as_of')})" if scan.get("as_of") else "")}
     passed = []
+    rp = algo_gtt.repick_settings()
     for r in rows:
         sym = str(r["symbol"]).upper()
         if sym in busy:
             passed.append(f"{sym} is taken")
             continue
+        if rp["on"] and rp["max_above_pct"] and r.get("buy_price"):
+            # 11 Dec 2026, the re-pick switch: a setup already max_above_pct over its buy would be cancelled the next
+            # session, so it is not rested in the first place
+            px = algo_gtt.last_price(conn, sym)[0] or r.get("currentPrice")
+            if px and float(px) >= float(r["buy_price"]) * (1 + rp["max_above_pct"] / 100):
+                passed.append(f"{sym} is {(float(px) / float(r['buy_price']) - 1) * 100:.1f}% above its buy (re-pick switch)")
+                continue
         if _retest_traded(conn, sym, r.get("breakoutDate")):
             passed.append(f"{sym}: its {r.get('breakoutDate')} setup was already traded")
             continue

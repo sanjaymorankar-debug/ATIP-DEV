@@ -223,9 +223,12 @@ def _has_open(conn, sid: str) -> bool:
     return S._has_open_trade(conn, sid, s.get("pool_started_at"))
 
 
-def transfer(conn, from_sid: str | None, to_sid: str | None, amount, reason: str) -> dict:
+def transfer(conn, from_sid: str | None, to_sid: str | None, amount, reason: str, while_open: bool = False) -> dict:
     """Move money between sessions, or to / from the unallocated pot (None). Refused while the source session holds
-    an open trade, or for more than its free cash. Changes no order and restarts no books."""
+    an open trade, or for more than its free cash. Changes no order and restarts no books.
+    while_open (owner 11 Dec 2026, orders/session_restructure.py): money may leave a session that holds a trade, out of
+    the free cash it has beside that trade -- the trade was paid for already and its sale needs no cash. Still never
+    more than the free cash. The pages' transfer form keeps the stricter rule."""
     from orders import sessions as S
     ensure_tables(conn)
     from_sid = str(from_sid).upper() if from_sid else None
@@ -247,7 +250,7 @@ def transfer(conn, from_sid: str | None, to_sid: str | None, amount, reason: str
         if sid and not S.get_session(conn, sid).get("start_capital"):
             raise ValueError(f"Session {sid} has no starting amount yet: give it one on the Sessions page first.")
     if from_sid:
-        if _has_open(conn, from_sid):
+        if not while_open and _has_open(conn, from_sid):
             raise ValueError(f"Session {from_sid} holds an open trade. Money can leave it only when the trade has "
                              f"closed, so the trade is never short of cash.")
         free = S.ledger(conn, from_sid)["investable_cash"]

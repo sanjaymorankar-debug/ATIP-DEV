@@ -16,6 +16,12 @@ the Kite spec; it never enables placement.
                 (orders/rules.py, a LIMIT at the buy price) does it through the paper broker; a record made from the API
                 without a session fills on the record only
     legs        planned_after_buy until the buy executes; then a DUMMY- OCO record mirrors the rule's STOP / TARGET legs
+    re-pick     OPTIONAL, OFF by default (owner 11 Dec 2026: S2 AETHER at 1818.8 and S4 ITCHOTELS at 191.0, both resting
+                since 8 Dec): with config.json "retest_repick": {"enabled": true, "max_sessions": N, "max_above_pct": X}
+                a session's resting buy is cancelled once it has rested N trading sessions, or from the session
+                after it was placed once the price is X % or more above it; the session is then free and
+                auto-pick rests its next buy on another setup (that breakout is not picked again). Either
+                figure may be left out (null). Read on every pass, like strategy v2: no restart needed.
 
 Duplicate prevention is atomic and survives a restart: one SQLite BEGIN IMMEDIATE transaction re-reads every state check
 and inserts, and a partial UNIQUE index allows one ACTIVE dummy BUY per symbol. A new entry is refused when the paper
@@ -34,10 +40,15 @@ import logging
 import sqlite3
 import uuid
 from datetime import date, datetime
+from pathlib import Path
 
 log = logging.getLogger("atip.algo_gtt")
 
 PREFIX = "DUMMY-"
+CONFIG_PATH = Path("atip_data") / "config.json"
+REPICK_KEY = "retest_repick"
+REPICK_DEFAULTS = {"enabled": False, "max_sessions": None, "max_above_pct": None}
+REPICK = "Re-pick"                 # how a re-pick cancel's message starts: auto-pick does not take that setup again
 STOP_PCT = 5.0
 VALID_SESSIONS = 10
 ACTIVE, TRIGGERED, CANCELLED, EXPIRED, CLOSED = "ACTIVE", "TRIGGERED", "CANCELLED", "EXPIRED", "CLOSED"
@@ -354,6 +365,68 @@ def setup_for(conn, symbol: str) -> dict | None:
     return None
 
 
+def repick_settings() -> dict:
+    """The owner's re-pick switch (config.json "retest_repick"), merged over REPICK_DEFAULTS. "on" is True only when
+    enabled is exactly true and at least one of max_sessions / max_above_pct is a positive number."""
+    out = dict(REPICK_DEFAULTS)
+    try:
+        raw = json.loads(CONFIG_PATH.read_text(encoding="utf-8")).get(REPICK_KEY)
+    except Exception:                                   # no file / bad JSON: off
+        raw = None
+    if isinstance(raw, dict):
+        out.update({k: raw[k] for k in REPICK_DEFAULTS if k in raw})
+    for k in ("max_sessions", "max_above_pct"):
+        try:
+            v = float(out[k]) if out[k] not in (None, "") else None
+        except (TypeError, ValueError):
+            log.warning(f"  {REPICK_KEY}.{k}={out[k]!r} is not a number: ignored")
+            v = None
+        out[k] = v if v and v > 0 else None
+    out["on"] = out.get("enabled") is True and bool(out["max_sessions"] or out["max_above_pct"])
+    return out
+
+
+def rested_sessions(created_at: str, today: date | None = None) -> int:
+    """The trading sessions a dummy made at `created_at` has rested in up to `today`, today included -- counted as
+    _valid_until counts them: the day it was made is the first when that is a trading day and it was made before
+    the 15:30 IST close."""
+    from datetime import time, timedelta
+    from utils.trading_calendar import is_trading_day
+    try:
+        made = datetime.fromisoformat(str(created_at).replace(" ", "T")[:19])
+    except ValueError:
+        return 0
+    today = today or date.today()
+    d = made.date()
+    n = 1 if is_trading_day(d) and made.time() < time(15, 30) and d <= today else 0
+    while d < today:
+        d += timedelta(days=1)
+        if is_trading_day(d):
+            n += 1
+    return n
+
+
+def repick_reason(conn, d: dict, rp: dict | None = None, today: date | None = None, price=None) -> str | None:
+    """Why the re-pick switch cancels this resting session buy now, else None (always None while the switch is off,
+    for a dummy without a session rule, or for one made today when only the price rule would act)."""
+    rp = rp or repick_settings()
+    if not rp["on"] or d.get("kind") != KIND_BUY or d.get("status") != ACTIVE or not d.get("rule_id"):
+        return None
+    today = today or date.today()
+    if rp["max_sessions"]:
+        n = rested_sessions(d.get("created_at"), today)
+        if n > rp["max_sessions"]:
+            return (f"{REPICK}: resting since {str(d.get('created_at'))[:10]}, {n - 1} trading session(s) without a fill "
+                    f"(re-pick after {rp['max_sessions']:g})")
+    if rp["max_above_pct"] and str(d.get("created_at") or "")[:10] < today.isoformat():
+        px = price if price is not None else last_price(conn, d["symbol"])[0]
+        buy = float(d.get("trigger_price") or 0)
+        if px and buy and float(px) >= buy * (1 + rp["max_above_pct"] / 100):
+            return (f"{REPICK}: price {float(px):,.2f} is {(float(px) / buy - 1) * 100:.1f}% above the {buy:,.2f} buy "
+                    f"(re-pick at {rp['max_above_pct']:g}% or more)")
+    return None
+
+
 def _valid_until(start: date, sessions: int = VALID_SESSIONS, now: datetime | None = None) -> str:
     """The last of `sessions` trading sessions the dummy rests for. The day it is made counts as the first when that is a
     trading day and the market has not closed (`now` before 15:30 IST); otherwise the next trading day is the first.
@@ -568,11 +641,13 @@ def _write_oco(conn, d: dict, rule: dict | None) -> str | None:
 
 def maintain(conn, today: date | None = None) -> list:
     """End-of-validity and invalidation of resting dummy buys: past valid_until -> EXPIRED; the setup superseded by a
-    newer breakout of the same stock in the latest scan, or a close under the stop before a fill -> CANCELLED. Each
-    takes its session's entry rule with it."""
+    newer breakout of the same stock in the latest scan, or a close under the stop before a fill -> CANCELLED; with
+    the owner's re-pick switch on (repick_settings), a session's buy resting too long or left too far below the price
+    -> CANCELLED ("Re-pick: ..."). Each takes its session's entry rule with it."""
     ensure_table(conn)
     today = today or date.today()
     out = []
+    rp = repick_settings()
     try:
         from strategy.breakout_retest import latest_scan
         scan = {str(r.get("symbol")).upper(): r for r in ((latest_scan(conn) or {}).get("rows") or [])}
@@ -582,6 +657,19 @@ def maintain(conn, today: date | None = None) -> list:
         if d.get("valid_until") and today.isoformat() > d["valid_until"]:
             cancel(conn, d["id"], f"Valid for {VALID_SESSIONS} trading days, until {d['valid_until']}", EXPIRED)
             out.append({"id": d["id"], "event": "EXPIRED", "symbol": d["symbol"]})
+            continue
+        why = repick_reason(conn, d, rp, today)          # the owner's optional re-pick switch (OFF by default)
+        if why:
+            cancel(conn, d["id"], why)
+            try:
+                from orders import sessions
+                sessions._event(conn, d.get("session_id"), "RETEST_REPICK",
+                                {"dummy_id": d["id"], "symbol": d["symbol"], "buy": d.get("trigger_price"),
+                                 "rule_id": d.get("rule_id"), "reason": why})
+                conn.commit()
+            except Exception as e:                      # the cancel stands; only the note is lost
+                log.warning(f"  algo: re-pick note for {d['id']} not written: {e}")
+            out.append({"id": d["id"], "event": "REPICK", "symbol": d["symbol"], "reason": why})
             continue
         try:
             from execution.positions import latest_close

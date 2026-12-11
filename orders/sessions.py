@@ -1,6 +1,6 @@
 """
-Trading sessions (UXR-01): up to ten named strategies, each with its own execution mode and limits,
-shown on /command and managed through /api/sessions.
+Trading sessions (UXR-01): named strategies (ten at first, S1-S10; S11, S12, ... from add_session), each with its own
+execution mode and limits, shown on /command and managed through /api/sessions.
 
     mode    MANUAL   you place every order yourself
             CONFIRM  ATIP asks before sending (the existing confirmation gate) -- the default
@@ -69,7 +69,8 @@ log = logging.getLogger("atip.sessions")
 
 MODES = ("MANUAL", "CONFIRM", "AUTO")
 STATUSES = ("RUNNING", "PAUSED", "OFF", "CREATED", "COMPLETED")   # CREATED / COMPLETED: orders/session_engine.py (18 Nov 2026)
-MAX_SESSIONS = 10
+MAX_SESSIONS = 18                   # 11 Dec 2026: 18 x Rs 25,000 (orders/session_restructure.py). A count for the
+                                    # pages only: nothing refuses past it; add_session numbers on from the highest id
 CONFIG_PATH = Path("atip_data") / "config.json"
 
 # Ten starting slots. Limits are deliberately small; the owner edits them.
@@ -838,8 +839,9 @@ def setup_pools(conn, capital: float, ids=None, target_pct=None, stop_pct=None, 
         if n < 1:
             raise ValueError(f"Rs {total:,.0f} is less than one Rs {capital:,.0f} session")
         if n > len(every):
-            raise ValueError(f"Rs {total:,.0f} at Rs {capital:,.0f} a session is {n} sessions; ATIP runs at most "
-                             f"{len(every)} -- raise the amount per session to Rs {total / len(every):,.0f} or more")
+            raise ValueError(f"Rs {total:,.0f} at Rs {capital:,.0f} a session is {n} sessions; only {len(every)} exist "
+                             f"-- raise the amount per session to Rs {total / len(every):,.0f} or more, or add sessions "
+                             f"first (add_session; python -m orders.session_restructure)")
         ids = every[:n]
     ids = ids or every
     done, skipped = [], {}
@@ -931,7 +933,12 @@ def add_session(conn, name: str = "", capital=None, like: str | None = NEW_SESSI
     label = str(name or "").strip() or (f"{src['name']} (spare cash)" if src else "Spare cash")
     loss = src.get("max_loss_value") or DEFAULT_LIMITS["max_loss_value"]
     if src.get("start_capital"):
-        loss = round(float(loss) * capital / float(src["start_capital"]), 2)
+        # 11 Dec 2026: scaled on the source's capital (start + transfers, CAP-03), not its start alone -- S3 topped up
+        # to Rs 45,000 carries a Rs 2,700 limit, which on Rs 25,000 is Rs 1,500, not Rs 2,700
+        src_capital = float((ledger(conn, src["id"], s=src) or {}).get("capital") or src["start_capital"])
+        loss = round(float(loss) * capital / src_capital, 2)
+    if cp and cp.get("session_loss_limit_pct"):          # the owner's plan: the same share of every session's capital
+        loss = round(capital * float(cp["session_loss_limit_pct"]) / 100, 2)
     ts = _now()
     conn.execute("INSERT INTO trading_sessions (id, name, strategy, mode, status, max_trades, max_loss_value, capital_cap, "
                  "universe, created_at, updated_at) VALUES (?, ?, ?, 'CONFIRM', 'PAUSED', ?, ?, ?, ?, ?, ?)",

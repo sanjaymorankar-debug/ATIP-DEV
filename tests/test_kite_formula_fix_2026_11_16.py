@@ -391,11 +391,15 @@ def test_arm_exits_atr_and_risk_budget_sizing(paper):
     assert (ctl["stop_pct"], ctl["trail_after_pct"], ctl["trail_pct"], ctl["target_after_days"]) == (2.0, 3.0, 1.0, 15.0)
     c.close()
     _sessions("S3", "S5")
-    _do(arms.set_arm, "S3", arms.ARMS["S3"])
+    # 11 Dec 2026 (owner): the default arms buy with the whole cash; a risk budget set by hand still caps the buy
+    _do(arms.set_arm, "S3", {**arms.ARMS["S3"], "risk_budget_pct": arms.RISK_BUDGET_PCT})
     _do(arms.set_arm, "S5", arms.ARMS["S5"])
     q3 = _do(sessions.pool_quantity, "S3", 100.0, stop_pct=5.0)              # Rs 625 / 5 % = Rs 12,500
     q5 = _do(sessions.pool_quantity, "S5", 100.0, stop_pct=2.0)              # no budget: the whole Rs 25,000
     assert q3["risk_capped"] and 120 <= q3["quantity"] <= 125 and q5["quantity"] == 250
+    _do(arms.set_arm, "S3", arms.ARMS["S3"])
+    q3 = _do(sessions.pool_quantity, "S3", 100.0, stop_pct=5.0)              # the default arm: the whole Rs 25,000
+    assert not q3["risk_capped"] and q3["quantity"] == 250
     names = {s["id"]: s["name"] for s in _do(sessions.list_sessions)["sessions"]}
     assert (names["S3"], names["S5"]) == ("Breakouts (retest K1)", "Control")
 
@@ -403,16 +407,18 @@ def test_arm_exits_atr_and_risk_budget_sizing(paper):
 def test_risk_budget_grows_with_the_session(paper, monkeypatch):
     """Owner 16 Nov 2026: the budget is 2.5 % of the session's cash, so a risk-budget arm compounds like the control."""
     from orders import arms, sessions
-    assert arms.value_cap(arms.ARMS["S3"], 5.0, 10000.0, 25000.0) == 12500.0        # Rs 625 / 5 %, as on 16 Nov
-    assert arms.value_cap(arms.ARMS["S3"], 5.0, 10000.0, 100000.0) == 50000.0       # Rs 2,500 / 5 %
-    assert arms.value_cap(arms.ARMS["S3"], 5.0, 10000.0, 10000.0) == 10000.0        # never under the floor
+    k1 = {**arms.ARMS["S3"], "risk_budget_pct": arms.RISK_BUDGET_PCT}      # the S3 arm as it was 16 Nov - 11 Dec 2026
+    assert arms.value_cap(k1, 5.0, 10000.0, 25000.0) == 12500.0                     # Rs 625 / 5 %, as on 16 Nov
+    assert arms.value_cap(k1, 5.0, 10000.0, 100000.0) == 50000.0                    # Rs 2,500 / 5 %
+    assert arms.value_cap(k1, 5.0, 10000.0, 10000.0) == 10000.0                     # never under the floor
     assert arms.value_cap({"risk_budget": 625.0}, 5.0, 0.0, 100000.0) == 12500.0    # a fixed budget stays fixed
     assert arms.value_cap(arms.ARMS["S5"], 2.0, 12000.0, 100000.0) is None          # the control: no cap
-    assert "~2.5% of the session's cash at risk" in arms.describe(arms.ARMS["S3"])
+    assert arms.value_cap(arms.ARMS["S3"], 5.0, 10000.0, 25000.0) is None           # 11 Dec 2026: whole cash
+    assert "~2.5% of the session's cash at risk" in arms.describe(k1)
     with pytest.raises(ValueError):
         arms._validate({**arms.ARMS["S3"], "risk_budget_pct": 0})
     _sessions("S3")
-    _do(arms.set_arm, "S3", arms.ARMS["S3"])
+    _do(arms.set_arm, "S3", k1)
     real = sessions.ledger
     monkeypatch.setattr(sessions, "ledger", lambda c, s: {**real(c, s), "cash": 100000.0, "investable_cash": 100000.0})
     q = _do(sessions.pool_quantity, "S3", 100.0, stop_pct=5.0)
