@@ -659,8 +659,11 @@ def register(app, guard, Req, get_connection, json_safe):
             if spot is None:
                 raise ValueError("spot is required (no stored price for this symbol)")
             strikes = sorted({k[1] for k in q["quotes"] if k[2] in ("CE", "PE")})
+            expiries = sorted({k[0] for k in q["quotes"] if k[2] in ("CE", "PE")})
             legs = build(b["template"], float(spot), b["expiry"], symbol=sym,
-                         width_steps=int(b.get("width_steps") or 2), strikes=strikes or None)
+                         width_steps=int(b.get("width_steps") or 2), strikes=strikes or None,
+                         method=str(b.get("strike_method") or "steps"), far_expiry=b.get("far_expiry") or None,
+                         expiries=expiries, quotes=q["quotes"], as_of=date.today())
             missing = [l for l in legs if l["kind"] != "FUT" and (str(l["expiry"]), float(l["strike"]), l["kind"])
                        not in q["quotes"]]
             if missing:                       # no stored premium: price at a Black-Scholes default so it still draws

@@ -6,7 +6,16 @@ and Streak's options tool give a retail trader, on ATIP's own option-chain data.
                   "lots", "premium" (entry price per unit), "iv" (decimal, optional)}]
     templates   TEMPLATES: long/short call & put, bull/bear call & put spreads, long/short
                 straddle & strangle, iron condor, iron butterfly, call butterfly, covered call,
-                protective put, call ratio spread -- built around the ATM strike
+                protective put, call ratio spread; and (11 Dec 2026) the swing structures calendar
+                spread, call diagonal (poor man's covered call), collar, risk reversal, synthetic long,
+                jade lizard, call and put ratio backspreads, put broken-wing butterfly
+    strikes     build(method="steps") puts the legs whole strike steps from the ATM strike (wings
+                `width_steps` strikes away), as before; build(method="delta") picks each leg's strike
+                by |Black-Scholes delta| the way swing traders do (DELTA_LEGS: 0.30 / 0.16 / 0.10 ...),
+                from the listed strikes of the stored chain and its IVs when there are any
+    expiries    calendar and diagonal legs need a later expiry: far_expiry, else far_expiry_for() picks
+                the first listed expiry at least 21 days after the near one (else the last listed, else
+                +28 days)
     price_legs  fills missing premium / IV / lot size from the latest option_chain_snapshot
                 (mid of bid/ask, else LTP) or the F&O bhavcopy (settle / close)
     analyse     payoff at the first expiry and at a chosen earlier date (Black-Scholes for legs
@@ -22,7 +31,7 @@ European-style, so Black-Scholes applies (quant/derivatives.py).
 from __future__ import annotations
 
 import math
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from quant.derivatives import bs_price, greeks, implied_vol
 
@@ -64,8 +73,8 @@ def _leg(kind, side, strike, expiry, lots=1):
     return {"kind": kind, "side": side, "strike": strike, "expiry": str(expiry), "lots": lots}
 
 
-def _t(name, desc, view, fn):
-    return {"name": name, "description": desc, "view": view, "build": fn}
+def _t(name, desc, view, fn, expiries=1):
+    return {"name": name, "description": desc, "view": view, "build": fn, "expiries": expiries}
 
 
 TEMPLATES = {
@@ -104,19 +113,225 @@ TEMPLATES = {
                          lambda a, w, e: [_leg("FUT", "BUY", None, e), _leg("PE", "BUY", a, e)]),
     "call_ratio_spread": _t("Call ratio spread", "Buy 1 ATM call, sell 2 OTM calls (unlimited risk up)",
                             "mildly bullish", lambda a, w, e: [_leg("CE", "BUY", a, e), _leg("CE", "SELL", a + w, e, 2)]),
+    # swing structures (11 Dec 2026, docs/reports/2026-12-11-options-swing-strategies). Two-expiry templates take
+    # the later expiry as e2; their near leg is the one that expires first.
+    "calendar_spread": _t("Calendar spread", "Sell the near-expiry ATM call, buy the same strike a month later",
+                          "range-bound, IV rising",
+                          lambda a, w, e, e2=None: [_leg("CE", "SELL", a, e), _leg("CE", "BUY", a, e2)], expiries=2),
+    "call_diagonal": _t("Call diagonal (poor man's covered call)",
+                        "Buy a deep in-the-money call a month later, sell a near-expiry OTM call against it",
+                        "mildly bullish",
+                        lambda a, w, e, e2=None: [_leg("CE", "BUY", a - w, e2), _leg("CE", "SELL", a + w, e)],
+                        expiries=2),
+    "collar": _t("Collar", "Long future, buy an OTM put, sell an OTM call to pay for it", "bullish, hedged",
+                 lambda a, w, e: [_leg("FUT", "BUY", None, e), _leg("PE", "BUY", a - w, e), _leg("CE", "SELL", a + w, e)]),
+    "risk_reversal": _t("Risk reversal", "Sell an OTM put to pay for an OTM call (naked put risk)", "bullish",
+                        lambda a, w, e: [_leg("PE", "SELL", a - w, e), _leg("CE", "BUY", a + w, e)]),
+    "synthetic_long": _t("Synthetic long", "Buy the ATM call, sell the ATM put: moves like a long future",
+                         "bullish", lambda a, w, e: [_leg("CE", "BUY", a, e), _leg("PE", "SELL", a, e)]),
+    "jade_lizard": _t("Jade lizard", "Sell an OTM put and an OTM call spread; with credit >= the call-spread width "
+                      "there is no upside risk", "neutral-bullish",
+                      lambda a, w, e: [_leg("PE", "SELL", a - w, e), _leg("CE", "SELL", a + w, e),
+                                       _leg("CE", "BUY", a + 2 * w, e)]),
+    "call_ratio_backspread": _t("Call ratio backspread", "Sell 1 ATM call, buy 2 OTM calls: pays on a big rally",
+                                "strongly bullish",
+                                lambda a, w, e: [_leg("CE", "SELL", a, e), _leg("CE", "BUY", a + w, e, 2)]),
+    "put_ratio_backspread": _t("Put ratio backspread", "Sell 1 ATM put, buy 2 OTM puts: pays on a big fall",
+                               "strongly bearish",
+                               lambda a, w, e: [_leg("PE", "SELL", a, e), _leg("PE", "BUY", a - w, e, 2)]),
+    "put_broken_wing_butterfly": _t("Put broken-wing butterfly",
+                                    "Buy the ATM put, sell 2 lower puts, buy a put further below (wider lower wing)",
+                                    "neutral-bullish",
+                                    lambda a, w, e: [_leg("PE", "BUY", a, e), _leg("PE", "SELL", a - w, e, 2),
+                                                     _leg("PE", "BUY", a - 3 * w, e)]),
 }
 
 
+def _dl(kind, side, target=None, lots=1, far=False, beyond=None):
+    """A leg for build(method="delta"): target is a |delta| (0.20), "atm", ("same", i) -- leg i's strike,
+    ("mirror", i, j) -- leg i's strike mirrored about leg j's, or "jade" (the widest call spread the credit
+    covers); far = on the later expiry; beyond = i: strictly further out of the money than leg i."""
+    return {"kind": kind, "side": side, "target": target, "lots": lots, "far": far, "beyond": beyond}
+
+
+FUT_LEG = _dl("FUT", "BUY")
+DELTA_LEGS = {        # the strikes swing traders reach for; same leg order as each template's steps build
+    "long_call": [_dl("CE", "BUY", "atm")],
+    "long_put": [_dl("PE", "BUY", "atm")],
+    "short_call": [_dl("CE", "SELL", 0.30)],
+    "short_put": [_dl("PE", "SELL", 0.30)],
+    "bull_call_spread": [_dl("CE", "BUY", "atm"), _dl("CE", "SELL", 0.30, beyond=0)],
+    "bear_put_spread": [_dl("PE", "BUY", "atm"), _dl("PE", "SELL", 0.30, beyond=0)],
+    "bull_put_spread": [_dl("PE", "SELL", 0.30), _dl("PE", "BUY", 0.15, beyond=0)],
+    "bear_call_spread": [_dl("CE", "SELL", 0.30), _dl("CE", "BUY", 0.15, beyond=0)],
+    "long_straddle": [_dl("CE", "BUY", "atm"), _dl("PE", "BUY", ("same", 0))],
+    "short_straddle": [_dl("CE", "SELL", "atm"), _dl("PE", "SELL", ("same", 0))],
+    "long_strangle": [_dl("CE", "BUY", 0.30), _dl("PE", "BUY", 0.30)],
+    "short_strangle": [_dl("CE", "SELL", 0.16), _dl("PE", "SELL", 0.16)],
+    "iron_condor": [_dl("PE", "BUY", 0.10, beyond=1), _dl("PE", "SELL", 0.20), _dl("CE", "SELL", 0.20),
+                    _dl("CE", "BUY", 0.10, beyond=2)],
+    "iron_butterfly": [_dl("PE", "BUY", 0.15, beyond=1), _dl("PE", "SELL", "atm"), _dl("CE", "SELL", ("same", 1)),
+                       _dl("CE", "BUY", 0.15, beyond=2)],
+    "long_call_butterfly": [_dl("CE", "BUY", ("mirror", 2, 1)), _dl("CE", "SELL", "atm", 2),
+                            _dl("CE", "BUY", 0.25, beyond=1)],
+    "covered_call": [FUT_LEG, _dl("CE", "SELL", 0.30)],
+    "protective_put": [FUT_LEG, _dl("PE", "BUY", "atm")],
+    "call_ratio_spread": [_dl("CE", "BUY", "atm"), _dl("CE", "SELL", 0.25, 2, beyond=0)],
+    "calendar_spread": [_dl("CE", "SELL", "atm"), _dl("CE", "BUY", ("same", 0), far=True)],
+    "call_diagonal": [_dl("CE", "BUY", 0.75, far=True), _dl("CE", "SELL", 0.30)],
+    "collar": [FUT_LEG, _dl("PE", "BUY", 0.25), _dl("CE", "SELL", 0.25)],
+    "risk_reversal": [_dl("PE", "SELL", 0.25), _dl("CE", "BUY", 0.25)],
+    "synthetic_long": [_dl("CE", "BUY", "atm"), _dl("PE", "SELL", ("same", 0))],
+    "jade_lizard": [_dl("PE", "SELL", 0.25), _dl("CE", "SELL", 0.20), _dl("CE", "BUY", "jade", beyond=1)],
+    "call_ratio_backspread": [_dl("CE", "SELL", "atm"), _dl("CE", "BUY", 0.30, 2, beyond=0)],
+    "put_ratio_backspread": [_dl("PE", "SELL", "atm"), _dl("PE", "BUY", 0.30, 2, beyond=0)],
+    "put_broken_wing_butterfly": [_dl("PE", "BUY", "atm"), _dl("PE", "SELL", 0.25, 2, beyond=0),
+                                  _dl("PE", "BUY", 0.08, beyond=1)],
+}
+STRIKE_METHODS = ("steps", "delta")
+
+
+def far_expiry_for(expiry, expiries=None, min_gap_days: int = 21) -> str:
+    """The later expiry a calendar or diagonal buys: the first listed one at least `min_gap_days` after the near
+    expiry, else the last listed one after it, else the near expiry + 28 days."""
+    near = _d(expiry)
+    later = sorted({_d(x) for x in (expiries or []) if _d(x) > near})
+    for x in later:
+        if (x - near).days >= min_gap_days:
+            return str(x)
+    return str(later[-1] if later else near + timedelta(days=28))
+
+
+def _bs_delta(S, K, T, r, sigma, kind) -> float:
+    if T <= 0 or sigma <= 0:
+        return (1.0 if S > K else 0.0) if kind == "CE" else (-1.0 if S < K else 0.0)
+    d1 = (math.log(S / K) + (r + sigma * sigma / 2) * T) / (sigma * math.sqrt(T))
+    n = 0.5 * (1 + math.erf(d1 / math.sqrt(2)))
+    return n if kind == "CE" else n - 1
+
+
+def _delta_legs(template, spot, step, near, far, quotes, strikes, as_of, r) -> list:
+    """build(method="delta"): each leg's strike from DELTA_LEGS, on the listed strikes of the stored chain when
+    there is one (its IV, else the IV its price implies, else the nearest listed strike's IV, else DEFAULT_IV)."""
+    quotes = quotes or {}
+    specs = DELTA_LEGS[template]
+    a = atm(spot, step)
+
+    def grid(exp, kind):
+        listed = sorted({k[1] for k in quotes if k[0] == exp and k[2] == kind})
+        if len(listed) >= 3:
+            return listed
+        if strikes:
+            return sorted({float(x) for x in strikes})
+        return [round(a + i * step, 2) for i in range(-80, 81) if a + i * step > 0]
+
+    ivs = {}
+
+    def iv_at(exp, K, kind):
+        key = (exp, float(K), kind)
+        if key not in ivs:
+            ivs[key] = _iv_at(exp, K, kind)
+        return ivs[key]
+
+    def _iv_at(exp, K, kind):
+        q = quotes.get((exp, float(K), kind))
+        if q and q.get("iv"):
+            return float(q["iv"])
+        T = _years(exp, as_of)
+        if q and q.get("price") and T > 0:
+            v = implied_vol(q["price"], spot, K, T, r, "call" if kind == "CE" else "put")
+            if v:
+                return v
+        near_iv = [(abs(k[1] - K), v["iv"]) for k, v in quotes.items() if k[0] == exp and k[2] == kind and v.get("iv")]
+        return float(min(near_iv)[1]) if near_iv else DEFAULT_IV
+
+    def price(exp, K, kind):
+        q = quotes.get((exp, float(K), kind))
+        if q and q.get("price"):
+            return float(q["price"])
+        return bs_price(spot, K, _years(exp, as_of), r, iv_at(exp, K, kind), "call" if kind == "CE" else "put")
+
+    def delta(exp, K, kind):
+        return _bs_delta(spot, K, _years(exp, as_of), r, iv_at(exp, K, kind), kind)
+
+    def deps(sp):
+        t = sp["target"]
+        out = set() if sp["beyond"] is None else {sp["beyond"]}
+        if isinstance(t, tuple):
+            out |= set(t[1:])
+        if t == "jade":
+            out |= {j for j, x in enumerate(specs) if x is not sp and x["kind"] != "FUT"}
+        return out
+
+    legs, todo = [None] * len(specs), list(range(len(specs)))
+    while todo:
+        ready = [i for i in todo if all(legs[j] is not None for j in deps(specs[i]))]
+        if not ready:
+            raise StrategyError(f"{template}: delta legs refer to each other in a loop")
+        for i in ready:
+            sp = specs[i]
+            todo.remove(i)
+            kind, exp = sp["kind"], far if sp["far"] else near
+            if kind == "FUT":
+                legs[i] = _leg("FUT", sp["side"], None, exp, sp["lots"])
+                continue
+            g, t, beyond = grid(exp, kind), sp["target"], sp["beyond"]
+            if beyond is not None:          # strictly further out of the money than leg `beyond`
+                kb = legs[beyond]["strike"]
+                g = [k for k in g if (k > kb if kind == "CE" else k < kb)] or [kb + step if kind == "CE" else kb - step]
+            pick = None
+            if t == "atm":
+                K = min(g, key=lambda k: (abs(k - spot), k))
+            elif isinstance(t, tuple) and t[0] == "same":
+                K = legs[t[1]]["strike"]
+            elif isinstance(t, tuple) and t[0] == "mirror":
+                K = round(2 * legs[t[2]]["strike"] - legs[t[1]]["strike"], 2)
+            elif t == "jade":               # the widest call spread the whole credit still covers: no upside risk
+                short_call = next(legs[j] for j in deps(sp) if legs[j]["kind"] == "CE" and legs[j]["side"] == "SELL")
+                credit = sum((1 if legs[j]["side"] == "SELL" else -1) * legs[j]["lots"] *
+                             price(legs[j]["expiry"], legs[j]["strike"], legs[j]["kind"]) for j in deps(sp))
+                fits = [k for k in g if credit - price(exp, k, kind) >= k - short_call["strike"]]
+                K = max(fits) if fits else min(g)
+            else:
+                K = min(g, key=lambda k: (abs(abs(delta(exp, k, kind)) - float(t)), k))
+                pick = float(t)
+            leg = _leg(kind, sp["side"], float(K), exp, sp["lots"])
+            d = abs(delta(exp, K, kind))
+            leg["pick"] = f"|Δ| {d:.2f}" + (f" (target {pick:.2f})" if pick is not None else
+                                             " (at the money)" if t == "atm" else "")
+            legs[i] = leg
+    return legs
+
+
 def build(template: str, spot: float, expiry, *, symbol: str = "", step: float | None = None,
-          width_steps: int = 2, strikes=None) -> list:
-    """Legs of a template around the ATM strike; wings `width_steps` strikes away."""
+          width_steps: int = 2, strikes=None, method: str = "steps", far_expiry=None, expiries=None,
+          quotes=None, as_of=None, r: float = RISK_FREE) -> list:
+    """Legs of a template. method "steps": around the ATM strike, wings `width_steps` strikes away. method "delta":
+    each strike by |delta| (DELTA_LEGS), from `quotes` (chain_quotes()["quotes"]) when given. Two-expiry templates
+    (calendar, diagonal) buy `far_expiry`, else far_expiry_for(expiry, expiries)."""
     if template not in TEMPLATES:
         raise StrategyError(f"unknown template {template!r}; one of {', '.join(TEMPLATES)}")
+    if method not in STRIKE_METHODS:
+        raise StrategyError(f"strike method must be one of {', '.join(STRIKE_METHODS)}")
     if not spot or spot <= 0:
         raise StrategyError("spot must be positive")
     step = step or strike_step(symbol, spot, strikes)
+    near = str(_d(expiry))
+    two = TEMPLATES[template]["expiries"] == 2
+    far = None
+    if two:
+        if not expiries and quotes:
+            expiries = {k[0] for k in quotes if k[2] in ("CE", "PE")}
+        far = str(_d(far_expiry)) if far_expiry else far_expiry_for(near, expiries)
+        if _d(far) <= _d(near):
+            raise StrategyError(f"the later expiry ({far}) must come after the near one ({near})")
+    if method == "delta":
+        return _delta_legs(template, float(spot), step, near, far, quotes, strikes,
+                           _d(as_of) if as_of else date.today(), r)
+    fn = TEMPLATES[template]["build"]
     a = atm(spot, step)
-    return TEMPLATES[template]["build"](a, step * max(1, int(width_steps)), str(_d(expiry)))
+    w = step * max(1, int(width_steps))
+    return fn(a, w, near, far) if two else fn(a, w, near)
 
 
 # ── pricing from stored chains ───────────────────────────────────────────────
@@ -334,8 +549,8 @@ def probability_of_profit(legs, spot, first_exp: date, today: date, lot_size: in
 
 
 def templates() -> list:
-    return [{"key": k, "name": t["name"], "description": t["description"], "view": t["view"]}
-            for k, t in TEMPLATES.items()]
+    return [{"key": k, "name": t["name"], "description": t["description"], "view": t["view"],
+             "expiries": t["expiries"]} for k, t in TEMPLATES.items()]
 
 
 # ── suitability tier (UX audit M2, 3 Nov 2026) ───────────────────────────────

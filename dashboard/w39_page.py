@@ -296,9 +296,11 @@ OPTIONS = _HEAD + r"""
 <div class="fld"><label for="spot">Spot price</label><input id="spot" class="w-m" type="number" step="any" min="0" inputmode="decimal" oninput="schedule()"></div>
 <div class="fld"><label for="lot">Lot size</label><input id="lot" class="w-s" type="number" min="1" step="1" value="75" inputmode="numeric" oninput="schedule()"></div>
 <div class="fld"><label for="exp">Expiry for new legs</label><input id="exp" class="w-m" list="exps" placeholder="YYYY-MM-DD" autocomplete="off" onchange="rewing()"><datalist id="exps"></datalist></div>
+<div class="fld"><label for="sm">Pick strikes by</label><select id="sm" class="w-m" aria-describedby="smn" onchange="modes();rewing()"><option value="delta" selected>Delta</option><option value="steps">Strike steps</option></select></div>
 <div class="fld"><label for="w">Wing width (strikes)</label><input id="w" class="w-s" type="number" min="1" step="1" value="2" inputmode="numeric" onchange="rewing()"></div>
+<div class="fld" id="fef" hidden><label for="fe">Later expiry</label><input id="fe" class="w-m" list="exps" placeholder="auto: 3+ weeks on" autocomplete="off" aria-describedby="smn" onchange="rewing()"></div>
 <div class="fld"><label for="td">Value the P&amp;L on</label><input id="td" class="w-m" type="date" onchange="schedule()"></div></div>
-<div id="symn" class="muted hint"></div><div id="ci" class="muted hint" role="status"></div>
+<div id="symn" class="muted hint"></div><div id="ci" class="muted hint" role="status"></div><div id="smn" class="muted hint"></div>
 <h3>Start from a preset</h3>
 <div class="presets" role="group" aria-label="Strategy presets">
 <button type="button" class="chip" data-tpl="long_call" aria-pressed="false" onclick="build('long_call')">Long call</button>
@@ -317,7 +319,7 @@ const $=id=>document.getElementById(id);
 const val=id=>$(id).value;
 const todayIST=()=>new Date(Date.now()+19800000).toISOString().slice(0,10);
 window.addEventListener('resize',()=>{clearTimeout(RT);RT=setTimeout(()=>LAST&&chart(LAST),150)});
-(async()=>{empty();drawLegs();
+(async()=>{empty();drawLegs();modes();
  const d=new Date(Date.now()+19800000);d.setUTCDate(d.getUTCDate()+((2-d.getUTCDay()+7)%7||7));$('exp').value=d.toISOString().slice(0,10);  // NSE weekly expiry: Tuesday (IST)
  j('/api/options/symbols').then(o=>{$('symlist').innerHTML=o.symbols.map(s=>`<option value="${esc(s.symbol)}">${esc(s.source)} · ${esc(s.as_of)}</option>`).join('');
   $('symn').textContent=o.symbols.length?`${o.symbols.length} underlyings have a stored chain: type to search them.`:'No stored option chain yet: type any symbol and enter its spot price.'})
@@ -343,9 +345,12 @@ async function chain(){const s=val('sym').trim().toUpperCase(),ci=$('ci');$('sym
 function body(){return{symbol:val('sym').trim().toUpperCase()||null,spot:Number(val('spot'))||null,lot_size:Number(val('lot'))||1,target_date:val('td')||null}}
 function mark(t){document.querySelectorAll('[data-tpl]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.tpl===t?'true':'false'))}
 function rewing(){if(TPL&&!EDITED)build(TPL)}
-async function build(tpl){tpl=tpl||val('tpl');if(!tpl)return;TPL=tpl;EDITED=false;mark(tpl);const my=++SEQ;clearTimeout(TM);
+function modes(){const d=val('sm')==='delta',two=!!(TPL&&TPLS[TPL]&&TPLS[TPL].expiries===2);$('w').disabled=d;$('fef').hidden=!two;
+ $('smn').textContent=(d?'Strikes by delta, the way swing traders pick them: sold legs near 0.30 (spreads), 0.20 (iron condor), 0.16 (strangle), 0.25 (collar, jade lizard); bought wings near 0.10–0.15. ':'Strikes are whole steps from the at-the-money strike; wings are the wing width away. ')+
+  (two?'This strategy buys a later expiry: leave it blank for the first stored expiry at least 3 weeks after the near one.':'')}
+async function build(tpl){tpl=tpl||val('tpl');if(!tpl)return;TPL=tpl;EDITED=false;mark(tpl);modes();const my=++SEQ;clearTimeout(TM);
  busy(`Building the ${TPLS[tpl]?TPLS[tpl].name.toLowerCase():'strategy'}…`);
- try{const r=await post('/api/options/build',{...body(),template:tpl,expiry:val('exp'),width_steps:Number(val('w'))||2});if(my!==SEQ)return;
+ try{const r=await post('/api/options/build',{...body(),template:tpl,expiry:val('exp'),width_steps:Number(val('w'))||2,strike_method:val('sm'),far_expiry:val('fe').trim()||null});if(my!==SEQ)return;
   LEGS=r.legs.map(l=>({...l}));drawLegs();show(r)}catch(e){if(my===SEQ)fail(e)}}
 function busy(m){$('ost').textContent=m;if(!LAST)$('out').innerHTML=`<div class="card">${skel('the payoff',4)}</div>`}
 function fail(e){const box=`<div class="errst" role="alert"><b>Can't analyse these legs yet.</b> ${esc(e.message)}${LAST?' The result below is for the last legs that worked.':''}</div>`;
@@ -364,6 +369,7 @@ function rmLeg(i){LEGS.splice(i,1);EDITED=true;drawLegs();schedule();$('addleg')
 function clearLegs(){LEGS=[];TPL=null;mark(null);drawLegs();schedule()}
 function upd(i,k,v){const l=LEGS[i];if(!l)return;
  if(k==='kind'||k==='side'||k==='expiry')l[k]=v;else l[k]=v===''?null:Number(v);
+ if(k==='strike'||k==='kind')delete l.pick;
  if(k==='strike'||k==='expiry'||k==='kind'){l.premium=null;l.iv=null;delete l.price_source;delete l.iv_source;const p=$(`l${i}-premium`);if(p)p.value=''}
  if(k==='premium'){l.iv=null;delete l.iv_source;if(v==='')delete l.price_source;else l.price_source='entered by you'}
  if(k==='kind'){const s=$(`l${i}-strike`);if(s){s.disabled=v==='FUT';if(v==='FUT'){l.strike=null;s.value=''}else if(l.strike==null){l.strike=atmStrike();s.value=l.strike??''}}}
@@ -380,7 +386,7 @@ function drawLegs(){const el=$('legs');$('legn').textContent=LEGS.length?`(${LEG
 <div class="fld"><label for="${id('expiry')}">Expiry</label><input id="${id('expiry')}" list="exps" autocomplete="off" placeholder="YYYY-MM-DD" value="${esc(l.expiry||'')}" onchange="upd(${i},'expiry',this.value)"></div>
 <div class="fld"><label for="${id('lots')}">Lots</label><input id="${id('lots')}" type="number" min="1" step="1" inputmode="numeric" value="${esc(l.lots??1)}" oninput="upd(${i},'lots',this.value)"></div>
 <div class="fld"><label for="${id('premium')}">Premium ₹/unit</label><input id="${id('premium')}" type="number" step="any" min="0" inputmode="decimal" placeholder="auto" value="${esc(l.premium??'')}" oninput="upd(${i},'premium',this.value)"></div>
-<div class="legi">IV <b id="${id('iv')}">${ivt(l)}</b><span class="src" id="${id('src')}">${esc(l.price_source||l.iv_source||'')}</span></div>
+<div class="legi">IV <b id="${id('iv')}">${ivt(l)}</b><span class="src" id="${id('src')}">${esc(l.price_source||l.iv_source||'')}</span>${l.pick?`<span class="src">Strike: ${esc(l.pick)}</span>`:''}</div>
 <button type="button" class="ghost rm" title="Remove leg ${N}" aria-label="Remove leg ${N}" onclick="rmLeg(${i})">✕</button></div>`}).join('')}
 function merge(r){(r.legs||[]).forEach((x,i)=>{const l=LEGS[i];if(!l)return;
  if(l.premium==null&&x.premium!=null){l.premium=x.premium;const p=$(`l${i}-premium`);if(p&&document.activeElement!==p)p.value=x.premium}
