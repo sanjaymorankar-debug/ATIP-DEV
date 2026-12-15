@@ -1627,6 +1627,7 @@ def _schedule_w29_jobs():
     schedule.every().day.at("08:10").do(_w37_vault_expiry)             # W37 (ENT-06)
     schedule.every().day.at("07:50").do(_w38_compliance)              # W38 (SEC-05)
     _schedule_w39_jobs()
+    _schedule_fall_risk_jobs()                                        # 14 Dec 2026 study: nothing while OFF
     _schedule_preopen_checklist_jobs()                                # after W39: 09:09 runs after preopen_capture
 
 
@@ -1710,6 +1711,49 @@ def _w39_global_sync(label):
         run_job(f"global_sync_{label}", run_capture, label)
     except Exception as e:
         log.warning(f"  Global snapshot ({label}): {e}")
+
+
+def _schedule_fall_risk_jobs():
+    """Fall risk (research/fall_risk.py, 14 Dec 2026 study), both idle unless session_settings fall_risk_alerts is ON:
+    the model's series refreshed at 08:20 (last night's US close and VIX, Nifty / India VIX closes) for the 08:30
+    brief's fall-risk line, and the live check each minute of the session for Nifty 1.16 % (~300 points) below the
+    previous close (alerts/telegram.py check_nifty_fall_alert, once a day)."""
+    schedule.every().day.at("08:20").do(_fall_risk_refresh)
+    schedule.every(1).minutes.do(_fall_alert_tick)
+
+
+def _fall_risk_on() -> bool:
+    try:
+        from db.schema import get_connection
+        from research.fall_risk import enabled
+        c = get_connection()
+        try:
+            return enabled(c)
+        finally:
+            c.close()
+    except Exception as e:
+        log.debug(f"  fall-risk setting: {e}")
+        return False
+
+
+def _fall_risk_refresh():
+    if not is_market_day() or not _fall_risk_on():
+        return
+    try:
+        from research.fall_risk import refresh_history
+        run_job("fall_risk_history", refresh_history)
+    except Exception as e:
+        log.warning(f"  Fall-risk history: {e}")
+
+
+def _fall_alert_tick():
+    if not is_market_hours():
+        return
+    try:
+        from alerts.telegram import check_nifty_fall_alert
+        check_nifty_fall_alert()                   # reads the setting itself: nothing while it is OFF
+    except Exception as e:
+        log.warning(f"  Nifty fall alert: {e}")
 
 
 def _w39_intraday_tick():
