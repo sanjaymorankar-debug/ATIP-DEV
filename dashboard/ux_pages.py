@@ -543,7 +543,13 @@ def home(conn, root="", app=False) -> str:
     except Exception as ex:
         w_preopen = (f'<div class="ax-card" data-widget="preopen"><h2>Pre-Open Checklist</h2><div class="ax-empty">'
                      f'Unavailable: {e(ex)}</div></div>')
-    widgets = [("preopen", "Pre-Open Checklist", w_preopen),
+    try:                                         # 15 Dec 2026: the missed-swing card (/swings)
+        from dashboard.swings_routes import card_html as _swings_card
+        w_swings = _swings_card(conn)
+    except Exception as ex:
+        w_swings = (f'<div class="ax-card" data-widget="swings"><h2>Missed swings</h2><div class="ax-empty">'
+                    f'Unavailable: {e(ex)}</div></div>')
+    widgets = [("preopen", "Pre-Open Checklist", w_preopen), ("swings", "Missed swings", w_swings),
                ("market", "Market", w_market), ("tod", "Trade of the Day", w_tod), ("sessions", "Sessions", w_sessions),
                ("todo", "Needs you", w_todo), ("alerts", "Alerts", w_alerts), ("pipeline", "Pipeline", w_pipe)]
     custom = ('<details class="ax-help" id="ax-custom"><summary>Customise this page</summary><p class="ax-small ax-muted">'

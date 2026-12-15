@@ -2020,6 +2020,8 @@ if HAS_FASTAPI:
     _register_preopen_routes(app, _guard, _Req, get_connection, json_safe)             # (/preopen, /api/preopen)
     from dashboard.arms_routes import register as _register_arms_routes                # 16 Nov 2026: arms, gate, DUMMY GTTs (/ab)
     _register_arms_routes(app, _guard, _Req, get_connection, json_safe)
+    from dashboard.swings_routes import register as _register_swings_routes            # 15 Dec 2026: missed swings (/swings)
+    _register_swings_routes(app, _guard, _Req, get_connection, json_safe)
     from dashboard.engine_routes import register as _register_engine_routes            # 18 Nov 2026: Rs 25K session engine
     _register_engine_routes(app, _guard, _Req, get_connection, json_safe)              # (/api/v2/engine, CSV exports)
     from dashboard.algo_routes import register as _register_algo_routes                # KGF-10 (16 Nov 2026): Algo Signals

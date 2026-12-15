@@ -19,6 +19,8 @@ it was bought with. Keys (absent = off / the session's own column):
     stop                     {"type": "pct", "value": 3} | {"type": "atr", "mult": 2, "min": 2, "max": 8}  (% of entry)
     trail                    {"after": <pct|atr spec>, "by": <pct|atr spec>}: the stop trails `by` under the high once
                              the price is `after` above the fill
+    partial                  {"at": <pct|atr spec>, "split": 0.5}: sell that share `at` above the fill and let the stop /
+                             trail hold the rest (15 Dec 2026; not with target_pct or hold_days; off unless given)
     target_pct               a fixed take-profit, live from the fill (the bracket arms)
     hold_days                with a trail: after this many days a price at +after% or more sells (today's 15-day sale)
     max_days                 time exit: sell what is still held at the close of the Nth trading day after the fill
@@ -111,6 +113,18 @@ ARMS = {
             "min_buy_value": 10000.0},
 }
 
+# 15 Dec 2026, the swing-capture study (docs/reports/2026-12-15-swing-capture). On the same rank-fill entries, ten slots,
+# costs and slippage, the last 30 % of 2020-2026 held out: S1's exits lost 0.33 % a trade, these made 0.17 %. Half-
+# booking added nothing (0.12 %) and is left off. NOT in ARMS: apply_atr_swing() puts it on chosen sessions, on the
+# owner's word.
+ATR_SWING = {"label": "ATR swing", "entry": RANK_FILL, "regime_gate": GATE50,
+             "strategy": "Rank-fill on ATIP score + breadth50 gate; stop 2xATR14 (3-10%); from +2xATR trails 3xATR "
+                         "(3-15%); 20 days",
+             "stop": {"type": "atr", "mult": 2.0, "min": 3.0, "max": 10.0},
+             "trail": {"after": {"type": "atr", "mult": 2.0, "min": 3.0, "max": 20.0},
+                       "by": {"type": "atr", "mult": 3.0, "min": 3.0, "max": 15.0}},
+             "max_days": 20, "min_buy_value": 10000.0}
+
 
 def _row(r):
     return dict(r) if hasattr(r, "keys") else r
@@ -169,7 +183,14 @@ def _validate(arm: dict) -> dict:
             raise ValueError("an arm needs a stop")
     if arm.get("risk_budget_pct") is not None and not 0 < float(arm["risk_budget_pct"]) <= 100:
         raise ValueError("risk_budget_pct is a % of the session's cash, above 0 and at most 100")
-    for spec in (arm.get("stop"), (arm.get("trail") or {}).get("after"), (arm.get("trail") or {}).get("by")):
+    part = arm.get("partial")
+    if part:
+        if arm.get("target_pct") or arm.get("hold_days"):
+            raise ValueError("partial booking cannot go with target_pct or hold_days")
+        if not part.get("at") or not 0 < float(part.get("split", 0.5)) < 1:
+            raise ValueError("partial is {at: <pct|atr spec>, split: between 0 and 1}")
+    for spec in (arm.get("stop"), (arm.get("trail") or {}).get("after"), (arm.get("trail") or {}).get("by"),
+                 (part or {}).get("at")):
         if spec is None:
             continue
         if spec.get("type") not in ("pct", "atr"):
@@ -265,6 +286,28 @@ def apply_defaults(conn, ids=None, reason: str = "KGF-13 A/B arms (owner prompt 
     return {"applied": done, "skipped": skipped}
 
 
+def apply_atr_swing(conn, ids, ack: bool = False, reason: str = "swing-capture study 15 Dec 2026") -> dict:
+    """Put ATR_SWING on the chosen sessions (PAPER only). Dry run unless ack=True. A trade already open keeps the legs
+    it was bought with; each session keeps its name."""
+    from orders import sessions
+    want = [str(i).upper() for i in ids or []]
+    if not want:
+        raise ValueError("name the sessions: ids, e.g. S1,S6")
+    change = {}
+    for sid in want:
+        s = sessions.get_session(conn, sid)
+        was = get(conn, sid)
+        if setting(was, "entry") != RANK_FILL:
+            raise ValueError(f"{sid} buys on the Kite retest rule; the ATR swing exits are for rank-fill sessions")
+        arm = dict(ATR_SWING, label=s.get("name") or ATR_SWING["label"])
+        if (was or {}).get("sector_cap"):
+            arm["sector_cap"] = was["sector_cap"]
+        change[sid] = {"from": describe(was), "to": describe(arm), "arm": arm}
+    if not ack:
+        return {"dry_run": True, "would_change": {k: {"from": v["from"], "to": v["to"]} for k, v in change.items()}}
+    return {"dry_run": False, "changed": [set_arm(conn, sid, v["arm"], reason)["session"] for sid, v in change.items()]}
+
+
 # -- exits ------------------------------------------------------------------------------------------------------------
 
 def atr_pct(conn, symbol: str, on: str | None = None, n: int = 14) -> float | None:
@@ -303,7 +346,9 @@ def exit_params(conn, arm: dict, symbol: str, on: str | None = None) -> dict:
     """The arm's exit for one stock: {stop_pct, target_pct, target_after_days, trail_after_pct, trail_pct, max_days,
     atr_pct}. ATR specs read the stock's ATR14 on the signal day."""
     trail = arm.get("trail") or {}
-    needs_atr = any(s and s.get("type") == "atr" for s in (arm.get("stop"), trail.get("after"), trail.get("by")))
+    part = arm.get("partial") or {}
+    needs_atr = any(s and s.get("type") == "atr"
+                    for s in (arm.get("stop"), trail.get("after"), trail.get("by"), part.get("at")))
     atrp = atr_pct(conn, symbol, on) if needs_atr else None
     stop = resolve(arm.get("stop"), atrp)
     after, by = resolve(trail.get("after"), atrp), resolve(trail.get("by"), atrp)
@@ -313,7 +358,9 @@ def exit_params(conn, arm: dict, symbol: str, on: str | None = None) -> dict:
         tgt, tgt_days = (float(arm["target_pct"]) if arm.get("target_pct") else None), None
     return {"stop_pct": stop, "target_pct": tgt, "target_after_days": tgt_days,
             "trail_after_pct": after if trail else None, "trail_pct": by if trail else None,
-            "max_days": float(arm["max_days"]) if arm.get("max_days") else None, "atr_pct": atrp}
+            "max_days": float(arm["max_days"]) if arm.get("max_days") else None, "atr_pct": atrp,
+            "partial_pct": resolve(part.get("at"), atrp) if part else None,
+            "partial_split": float(part.get("split", 0.5)) if part else None}
 
 
 def describe(arm: dict | None) -> str | None:
@@ -334,6 +381,8 @@ def describe(arm: dict | None) -> str | None:
     t = arm.get("trail")
     if t:
         parts.append(f"trails {spec(t['by'])} from +{spec(t['after'])}")
+    if arm.get("partial"):
+        parts.append(f"books {float(arm['partial'].get('split', 0.5)) * 100:g}% at +{spec(arm['partial']['at'])}")
     if arm.get("target_pct") and not t:
         parts.append(f"target +{float(arm['target_pct']):g}%")
     if arm.get("max_days"):
@@ -383,10 +432,14 @@ if __name__ == "__main__":
     from db.schema import get_connection
     ap = argparse.ArgumentParser(prog="python -m orders.arms", description="Session arms (PAPER A/B)")
     ap.add_argument("--apply-defaults", action="store_true", help="write the 16 Nov 2026 arms to S1-S10")
-    ap.add_argument("--ids", help="comma-separated sessions for --apply-defaults")
+    ap.add_argument("--apply-atr-swing", action="store_true", help="the 15 Dec ATR swing exits on --ids (dry run)")
+    ap.add_argument("--ack", action="store_true", help="with --apply-atr-swing: write it")
+    ap.add_argument("--ids", help="comma-separated sessions for --apply-defaults / --apply-atr-swing")
     a = ap.parse_args()
     c = get_connection()
     try:
+        if a.apply_atr_swing:
+            print(json.dumps(apply_atr_swing(c, [i.strip() for i in (a.ids or "").split(",") if i.strip()], a.ack), indent=2))
         if a.apply_defaults:
             print(json.dumps(apply_defaults(c, [i.strip().upper() for i in a.ids.split(",")] if a.ids else None), indent=2))
         for b in board(c):

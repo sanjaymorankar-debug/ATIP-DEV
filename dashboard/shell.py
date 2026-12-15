@@ -114,6 +114,7 @@ NAV = [
         ("Archive", "/reports?tab=archive", "Every report generated, to download again"),
         ("Pre-open checklist", "/preopen", "09:00 IST: US cues, India VIX, NSE A/D, GIFT Nifty -> bias, volatility, "
                                            "expected open, and how often each has been right"),
+        ("Missed swings", "/swings", "Strong moves the sessions missed, at which step; stops, trailing and rotation"),
         ("Post-market RCA", "/rca", "Why each losing trade lost and which rule would have helped (built 16:00 IST)"),
         ("Algo Signals", "/algo-signals", "High-volume breakout and retest setups (Kite scanner), ranked at each run"),
         ("Custom report", "/reports?tab=custom", "Pick sections, sessions and dates")]),

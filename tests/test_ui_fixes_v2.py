@@ -386,7 +386,10 @@ def test_order_paths_are_untouched():
     # The owner's 11 Dec PAPER restructure (18 sessions x Rs 25,000) adds orders/session_restructure.py and changes, on
     # purpose: arms.py (whole cash, no risk budget), sessions.py (a clone's loss limit on capital), session_board.py (a
     # free retest row crashed the board), capital_plan.py (text), algo_gtt.py and autopick.py (the re-pick switch, OFF).
-    allowed = {"orders/autopick.py", "orders/session_board.py", "orders/rules.py", "orders/broker.py", "orders/sessions.py",
+    # The 15 Dec swing-capture study adds orders/price_guard.py (auto-pick passes over a stock whose own bars are on a
+    # mixed price basis; its hooks are in autopick.py) and orders/rotation.py (advice only, it sells nothing), and
+    # changes arms.py, sessions.py and rules.py (optional half-booking; the ATR swing preset, applied to nothing).
+    allowed = {"orders/price_guard.py", "orders/rotation.py", "orders/autopick.py", "orders/session_board.py", "orders/rules.py", "orders/broker.py", "orders/sessions.py",
                "orders/risk.py", "orders/entry_guards.py", "orders/ticks.py", "orders/arms.py", "orders/algo_gtt.py",
                "orders/paper.py", "orders/capital_plan.py", "orders/session_engine.py", "orders/strategy_v2.py",
                "orders/session_restructure.py"}

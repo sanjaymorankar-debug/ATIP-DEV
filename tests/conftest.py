@@ -51,6 +51,8 @@ def _isolated(tmp_path, monkeypatch):
     monkeypatch.setattr("orders.session_engine.CONFIG_PATH", tmp_path / "no-session-engine" / "config.json")
     # Strategy v2 (19 Nov 2026 loss RCA) is OFF unless config.json turns it on: never the live file in a test.
     monkeypatch.setattr("orders.strategy_v2.CONFIG_PATH", tmp_path / "no-strategy-v2" / "config.json")
+    monkeypatch.setattr("orders.price_guard.CONFIG_PATH", tmp_path / "no-price-guard" / "config.json")
+    monkeypatch.setattr("orders.rotation.CONFIG_PATH", tmp_path / "no-rotation" / "config.json")
     # The dashboard's state file is relative to the working directory: a test that rebuilds the
     # dashboard, run from the project folder on the Mac, replaced the live atip_data/dashboard_state.json
     # with its fixture rows (2026-10-26).

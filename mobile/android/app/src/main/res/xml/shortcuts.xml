@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 15 Dec 2026: long-press the app icon -> Missed swings (/swings: the funnel, stops and trailing state, rotation
+     advice). The page itself is ATIP's web page, so it also sits under More -> Reports. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="swings"
+        android:enabled="true"
+        android:icon="@drawable/ic_tab_trade"
+        android:shortcutShortLabel="@string/shortcut_swings">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.atip.mobile"
+            android:targetClass="com.atip.mobile.MainActivity">
+            <extra android:name="com.atip.mobile.PATH" android:value="/swings" />
+        </intent>
+    </shortcut>
+</shortcuts>

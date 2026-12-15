@@ -432,11 +432,12 @@ def _apply_arm_rules(conn, s: dict, rule: dict, arm: dict) -> dict:
     from orders import arms
     ex = arms.exit_params(conn, arm, rule["symbol"])
     trail = bool(ex["trail_pct"])
+    part = ex.get("partial_pct")                         # 15 Dec 2026: half-booking, the rest rides the stop / trail
     conn.execute("UPDATE order_rules SET quantity_type = 'SESSION', quantity_value = 100, product_type = 'CNC', "
-                 "bracket_target_pct = ?, bracket_target2_pct = NULL, bracket_target_split = NULL, "
+                 "bracket_target_pct = ?, bracket_target2_pct = NULL, bracket_target_split = ?, bracket_partial = ?, "
                  "bracket_auto_exit = 1, trail_enabled = ?, trail_type = ?, trail_value = ?, trail_jump = ?, "
                  "trail_after_pct = ?, bracket_target_after_days = ?, max_hold_days = ?, updated_at = ? WHERE id = ?",
-                 (ex["target_pct"], 1 if trail else 0, "PERCENT" if trail else None, ex["trail_pct"] if trail else None,
+                 (part or ex["target_pct"], ex.get("partial_split"), 1 if part else 0, 1 if trail else 0, "PERCENT" if trail else None, ex["trail_pct"] if trail else None,
                   0 if trail else None, ex["trail_after_pct"] if trail else None, ex["target_after_days"],
                   ex["max_days"], _now(), rule["id"]))
     if ex["stop_pct"]:

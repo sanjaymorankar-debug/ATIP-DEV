@@ -432,7 +432,7 @@ def run(conn=None, dry_run: bool = False, today: date | None = None, now=None) -
     and buys with a tick-rounded LIMIT at min(LTP, signal close) + 0.5 %, skipping a stock already falling more than
     max_intraday_drop_pct under its signal close; a Kite-retest arm rests a DUMMY- buy at a setup's breakout low."""
     from datetime import datetime
-    from orders import arms, entry_guards, rules, sessions
+    from orders import arms, entry_guards, price_guard, rules, sessions
     from orders.environment import PAPER, broker_env
     from orders.risk import halted
     own = conn is None
@@ -525,6 +525,10 @@ def run(conn=None, dry_run: bool = False, today: date | None = None, now=None) -
                                    {"status": "skipped_falling", "symbol": c["symbol"], "ltp": c["price"],
                                     "signal_close": sp, "drop_pct": drop})
                     continue
+                if basis := price_guard.check(conn, c["symbol"]):    # 15 Dec 2026: faulty price basis
+                    passed.append(basis)
+                    _note_skip(conn, sid, "price_basis", c["symbol"], basis, dry_run)
+                    continue
                 if guard := entry_guards.check_entry(conn, c, busy):   # 6 Nov 2026 RCA guards: each OFF until set
                     passed.append(guard)
                     continue
@@ -610,7 +614,7 @@ def _pick_retest(conn, s: dict, arm: dict, busy: set, dry_run: bool, g: dict) ->
     (strategy/breakout_retest.py) that nobody holds: a DUMMY- resting buy at the breakout-candle low (orders/algo_gtt.py)
     mirrored by a LIMIT entry rule at that price, which fills in PAPER when the LTP comes down to it. The stop and target
     legs are created only after the buy executes (planned_after_buy)."""
-    from orders import algo_gtt, arms, rules, sessions
+    from orders import algo_gtt, arms, price_guard, rules, sessions
     sid = s["id"]
     try:
         from strategy.breakout_retest import latest_scan
@@ -635,6 +639,10 @@ def _pick_retest(conn, s: dict, arm: dict, busy: set, dry_run: bool, g: dict) ->
             if px and float(px) >= float(r["buy_price"]) * (1 + rp["max_above_pct"] / 100):
                 passed.append(f"{sym} is {(float(px) / float(r['buy_price']) - 1) * 100:.1f}% above its buy (re-pick switch)")
                 continue
+        if basis := price_guard.check(conn, sym):
+            passed.append(basis)
+            _note_skip(conn, sid, "price_basis", sym, basis, dry_run)
+            continue
         if _retest_traded(conn, sym, r.get("breakoutDate")):
             passed.append(f"{sym}: its {r.get('breakoutDate')} setup was already traded")
             continue

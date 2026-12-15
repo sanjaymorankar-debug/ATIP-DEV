@@ -7,6 +7,7 @@
     <string name="tab_live">Live</string>
     <string name="tab_sessions">Sessions</string>
     <string name="tab_more">More</string>
+    <string name="shortcut_swings">Missed swings</string>
     <string name="server_title">ATIP server address</string>
     <!-- 22 Nov 2026: the 09:00 IST pre-open checklist notification -->
     <string name="preopen_channel">Pre-open checklist</string>

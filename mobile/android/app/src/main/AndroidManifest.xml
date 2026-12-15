@@ -19,6 +19,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
         <!-- The pre-open alarm (explicit intents from the app's own PendingIntents) and the system broadcasts after
              which the alarm is set again; not exported: only the system and the app itself reach it. -->

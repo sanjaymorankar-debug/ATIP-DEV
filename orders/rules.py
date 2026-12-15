@@ -141,6 +141,7 @@ def _migrate_bracket_columns(conn):
         "bracket_stop_pct": "REAL",        # on an ENTRY: build a STOP leg at -x%
         "bracket_auto_exit": "INTEGER",    # exit legs execute without a tap
         "bracket_target_split": "REAL",    # fraction of qty exiting at target 1 (0.5 = half)
+        "bracket_partial": "INTEGER",      # 1: target 1 sells only the split share and no second target follows
         # ── trailing stop ──
         "trail_enabled": "INTEGER",
         "trail_type": "TEXT",              # PERCENT | AMOUNT
@@ -397,6 +398,9 @@ def _create_bracket_legs(entry: dict, fill_price: float, quantity: int) -> list[
         q1 = max(1, int(round(total * split)))
         q1 = min(q1, max(1, total - 1))       # always leave at least 1 for T2
         q2 = total - q1
+    elif t1 and entry.get("bracket_partial"):
+        # 15 Dec 2026: book the split share at target 1; the stop (and its trail) keeps the rest. One share: no partial.
+        q1, q2 = min(int(total * split), total - 1), 0
     elif t1:
         q1, q2 = total, 0
     else:

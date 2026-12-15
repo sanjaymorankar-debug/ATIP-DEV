@@ -71,6 +71,9 @@ INVENTORY = {
     "paper_option_strategy_trade": ("financial", False, "kept (paper trade audit)"),
     "paper_option_strategy_mark": ("financial", False, "kept with its position (daily marks)"),
     "strategy": ("research", False, "tenant lifetime"),
+    # 15 Dec 2026: the missed-swing view (research/swing_capture/live.py)
+    "missed_swing_runs": ("research", False, "kept: the last 8 runs of each swing size"),
+    "missed_swings": ("research", False, "kept with its run"),
     "prices_daily": ("market", False, "7 years (W39 history tier, db/purge.py)"),
     "order_book_pressure": ("market", False, "90 days (W39, db/purge.py SHORT tier)"),
     "depth20_snapshot": ("market", False, "90 days (W39, db/purge.py SHORT tier)"),

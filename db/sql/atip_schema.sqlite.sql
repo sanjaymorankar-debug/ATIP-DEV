@@ -5,7 +5,7 @@
 -- + ops.migrations.apply() + the tables created on first use). Do not edit by hand:
 -- change the code and run `python tools/schema_sql.py`.
 --
--- 290 tables, 129 indexes, 16 append-only triggers, and seed rows: schema_migrations (8), weight_config (106).
+-- 292 tables, 130 indexes, 16 append-only triggers, and seed rows: schema_migrations (8), weight_config (106).
 --
 -- You normally DON'T need this: ATIP creates its own database on first
 -- start (python main.py). Use it to pre-build atip_data/atip.db:
@@ -543,6 +543,8 @@ CREATE TABLE mf_nav (
 CREATE TABLE microstructure_feature (
             symbol TEXT NOT NULL, date DATE NOT NULL, feature TEXT NOT NULL, value REAL, source TEXT,
             created_at TIMESTAMP, PRIMARY KEY (symbol, date, feature));
+CREATE TABLE missed_swing_runs (run_id TEXT PRIMARY KEY, created_at_ist TEXT, setting TEXT, since TEXT, upto TEXT, top_n INTEGER, summary TEXT);
+CREATE TABLE missed_swings (run_id TEXT, symbol TEXT, side TEXT, start_date TEXT, end_date TEXT, start_price REAL, end_price REAL, move_pct REAL, days INTEGER, atr_pct REAL, stage TEXT, stage_label TEXT, best_rank INTEGER, weakest TEXT, exit_why TEXT, captured_pct REAL, swing_rs REAL, mech_rs REAL);
 CREATE TABLE ml_anomaly (
             as_of DATE NOT NULL, symbol TEXT NOT NULL, kind TEXT, score REAL, detail_json TEXT, created_at TIMESTAMP,
             PRIMARY KEY (as_of, symbol));
@@ -808,7 +810,7 @@ CREATE TABLE order_rules (
             execution_price       REAL,
             execution_quantity    REAL,
             execution_error       TEXT
-        , trigger_direction TEXT, role TEXT, parent_rule_id TEXT, oco_group_id TEXT, bracket_target_pct REAL, bracket_target2_pct REAL, bracket_stop_pct REAL, bracket_auto_exit INTEGER, bracket_target_split REAL, trail_enabled INTEGER, trail_type TEXT, trail_value REAL, trail_jump REAL, trail_high_water REAL, trail_moves INTEGER, trail_after_pct REAL, trail_activate_price REAL, bracket_target_after_days REAL, not_before TEXT, broker_leg_type TEXT, broker_leg_id TEXT, signal_close REAL, pick_ltp REAL, pick_ltp_ts TEXT, max_hold_days REAL, algo_ref TEXT);
+        , trigger_direction TEXT, role TEXT, parent_rule_id TEXT, oco_group_id TEXT, bracket_target_pct REAL, bracket_target2_pct REAL, bracket_stop_pct REAL, bracket_auto_exit INTEGER, bracket_target_split REAL, bracket_partial INTEGER, trail_enabled INTEGER, trail_type TEXT, trail_value REAL, trail_jump REAL, trail_high_water REAL, trail_moves INTEGER, trail_after_pct REAL, trail_activate_price REAL, bracket_target_after_days REAL, not_before TEXT, broker_leg_type TEXT, broker_leg_id TEXT, signal_close REAL, pick_ltp REAL, pick_ltp_ts TEXT, max_hold_days REAL, algo_ref TEXT);
 CREATE TABLE paper_account (
             id       INTEGER PRIMARY KEY CHECK (id = 1),
             balance  REAL NOT NULL,
@@ -1610,6 +1612,7 @@ CREATE INDEX idx_wealth_liability_owner ON wealth_liability(tenant_id, owner_id,
 CREATE INDEX idx_wealth_rbl_owner ON wealth_rebalance_plan(tenant_id, owner_id, created_at);
 CREATE INDEX ix_eod_price_source_date ON eod_price_source (trade_date);
 CREATE INDEX ix_instrument_master_symbol ON instrument_master (symbol);
+CREATE INDEX ix_missed_swings_run ON missed_swings (run_id, stage);
 CREATE INDEX ix_preopen_health_date ON preopen_health (check_date, id);
 CREATE UNIQUE INDEX uq_index_levels_date_time ON index_levels(date,time);
 CREATE UNIQUE INDEX ux_algo_dummy_gtt_active_buy ON algo_dummy_gtt(symbol) WHERE kind = 'BUY' AND status = 'ACTIVE';
