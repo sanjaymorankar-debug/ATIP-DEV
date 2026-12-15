@@ -45,7 +45,7 @@ Usage:  python tools/dhan_token_refresh.py [--check | --force]
         --force refreshes even a token that lasts the day (the daily cap on rejected codes still holds)
 Exit 0 = token is valid/updated, 1 = failed.  Log: atip_data/dhan_token_refresh.log
 """
-import base64, hashlib, hmac, json, os, struct, sys, time, urllib.error, urllib.parse, urllib.request
+import base64, hashlib, hmac, json, os, re, struct, sys, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -62,8 +62,12 @@ MAX_REJECTED_IN_A_ROW = 4           # Dhan locks the TOTP login after 5 wrong co
 REJECTED = "Invalid TOTP"
 
 
+_JWT = re.compile(r"eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]*")
+
+
 def log(msg):
-    line = f"{datetime.now():%Y-%m-%d %H:%M:%S}  {msg}"
+    # 11 Dec 2026 a whole token reached this log: anything shaped like a token (a JWT) is masked before writing
+    line = f"{datetime.now():%Y-%m-%d %H:%M:%S}  {_JWT.sub('<token redacted>', str(msg))}"
     print(line)
     try:
         with open(LOG, "a", encoding="utf-8") as f:
@@ -185,12 +189,27 @@ def next_slot(now=None):
     return later[0] if later else None
 
 
+def _token_in(b):
+    """The token in a Dhan reply. 11 Dec 2026: RenewToken answers {createTime, expiryTime, token}, not accessToken."""
+    return (b.get("accessToken") or b.get("access_token") or b.get("token")) if isinstance(b, dict) else None
+
+
+def _why(b, fields=("errorMessage", "message", "status")):
+    """What a Dhan reply says, for the log: its first message field, else its keys with any token left out."""
+    if not isinstance(b, dict):
+        return str(b)[:300] or "(empty reply)"          # log() masks a token in it
+    said = next((b[f] for f in fields if b.get(f)), None)
+    if said:
+        return said
+    return "{" + ", ".join(f"{k}: <redacted>" if "token" in k.lower() else f"{k}: {v}" for k, v in b.items()) + "}"
+
+
 def renew(cid, tok):
     # dhanClientId is the client-id header Dhan documents for RenewToken (was dataAccess-clientId).
     s, b = http("GET", "https://api.dhan.co/v2/RenewToken", {"access-token": tok, "dhanClientId": cid})
-    new = (b.get("accessToken") or b.get("access_token")) if s == 200 else None
+    new = _token_in(b) if s == 200 else None
     if not new:
-        log(f"RenewToken failed: HTTP {s} {b.get('errorMessage') or b.get('message') or b.get('status') or b}")
+        log(f"RenewToken failed: HTTP {s} {_why(b)}")
     return new
 
 
@@ -204,11 +223,11 @@ def generate(cid, pin, secret, tries=1):
         # 11 Dec 2026: when the code went out and how long Dhan took (the log line's own time is the answer's)
         when = (f" [sent {datetime.fromtimestamp(sent):%H:%M:%S}, {sent % 30:.0f} s into its 30-s window, "
                 f"answered in {time.time() - sent:.1f} s]")
-        tok = b.get("accessToken")
+        tok = _token_in(b)
         if tok:
             log(f"generateAccessToken: code {n} accepted{when}")
             return tok
-        why = b.get('message') or b.get('status') or b
+        why = _why(b, ("message", "status"))            # the fields the "Invalid TOTP" count has always read
         log(f"generateAccessToken failed: HTTP {s} {why}" + (f" (code {n} of {tries})" if tries > 1 else "") + when)
         if REJECTED not in str(why) or n == tries:
             return None

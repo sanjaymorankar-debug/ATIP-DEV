@@ -99,6 +99,54 @@ def test_renew_failure_is_logged_not_silent(monkeypatch, tmp_path):
     assert "RenewToken failed: HTTP 401 Invalid Token" in dtr.LOG.read_text()
 
 
+def test_renew_reads_the_token_field_dhan_sends_and_never_logs_it(monkeypatch, tmp_path):
+    """11 Dec 2026: RenewToken answered 200 {createTime, expiryTime, token}; the tool looked only for accessToken,
+    called that a failure and wrote the whole reply, token included, to the log."""
+    dtr, _ = _sandbox(tmp_path, monkeypatch, {})
+    new = _jwt(datetime.now() + timedelta(hours=24))
+    monkeypatch.setattr(dtr, "http", lambda *a, **k: (200, {
+        "createTime": "2026-12-11T18:11:22", "expiryTime": "2026-12-12T18:11:22", "token": new}))
+    assert dtr.renew("1000000001", "old") == new
+    assert not dtr.LOG.exists() or new not in dtr.LOG.read_text()
+
+
+def test_an_unknown_reply_is_logged_without_its_token(monkeypatch, tmp_path):
+    dtr, _ = _sandbox(tmp_path, monkeypatch, {})
+    tok = _jwt(datetime.now() + timedelta(hours=24))
+    monkeypatch.setattr(dtr, "http", lambda *a, **k: (200, {"expiryTime": "2026-12-12T18:11:22", "jwtToken": tok}))
+    assert dtr.renew("1000000001", "old") is None
+    text = dtr.LOG.read_text()
+    assert "RenewToken failed: HTTP 200 {expiryTime: 2026-12-12T18:11:22, jwtToken: <redacted>}" in text
+    assert tok not in text
+
+
+def test_the_log_masks_anything_shaped_like_a_token(monkeypatch, tmp_path):
+    dtr, _ = _sandbox(tmp_path, monkeypatch, {})
+    tok = _jwt(datetime.now() + timedelta(hours=24))
+    dtr.log(f"ERROR: ValueError: bad reply {{'token': '{tok}'}}")
+    text = dtr.LOG.read_text()
+    assert tok not in text and "<token redacted>" in text and "ERROR: ValueError: bad reply" in text
+
+
+def test_a_dhan_web_token_is_renewed_without_a_login_code(monkeypatch, tmp_path):
+    """The 11 Dec run, fixed: RenewToken's {token} is checked and saved; no PIN + TOTP code goes out."""
+    tok, new = _jwt(datetime.now() + timedelta(hours=1)), _jwt(datetime.now() + timedelta(hours=25))
+    dtr, path = _sandbox(tmp_path, monkeypatch, {**PIN_TOTP, "dhan_access_token": tok})
+    calls = []
+
+    def fake_http(method, url, headers=None):
+        calls.append(url.split("?")[0])
+        return 200, {"createTime": "now", "expiryTime": "tomorrow", "token": new}
+
+    monkeypatch.setattr(dtr, "http", fake_http)
+    monkeypatch.setattr(dtr, "token_valid", lambda cid, t: t in (tok, new))
+    assert dtr.main() == 0
+    assert calls == ["https://api.dhan.co/v2/RenewToken"], "no login code sent"
+    assert json.loads(path.read_text())["dhan_access_token"] == new
+    text = dtr.LOG.read_text()
+    assert "OK: new Dhan token saved via RenewToken" in text and new not in text and tok not in text
+
+
 def test_expired_token_falls_back_to_pin_and_totp_and_is_saved(monkeypatch, tmp_path):
     dtr, path = _sandbox(tmp_path, monkeypatch, {
         "dhan_client_id": "1000000001", "dhan_access_token": "expired", "other": 1,
