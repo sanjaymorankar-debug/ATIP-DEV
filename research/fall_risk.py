@@ -431,7 +431,8 @@ def alert_text(f: dict) -> str:
     mood = f.get("mood")
     lines = [f"<b>Nifty {f['nifty']:,.0f}</b> at {f['time']} IST: {f['pts']:+,.0f} pts ({f['pct']:+.2f} %) "
              f"from {f['prev_close']:,.0f} ({_esc(f['prev_source'])})",
-             f"<b>{vix}</b>" + (f" → <b>{mood}</b> fall (panic = VIX up {PANIC_VIX_PCT:.0f} %+)" if mood else ""),
+             f"<b>{vix}</b>" + (f" → <b>{mood}</b> so far (the study's split: VIX up {PANIC_VIX_PCT:.0f} %+ by the "
+                                f"close = panic)" if mood else ""),
              "",
              f"14 Dec study: {TOUCH_NOTE}; falls cluster (another within 5 sessions 50 % of the time)."]
     if mood:
