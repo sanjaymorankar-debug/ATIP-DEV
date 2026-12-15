@@ -386,10 +386,13 @@ def test_order_paths_are_untouched():
     # The owner's 11 Dec PAPER restructure (18 sessions x Rs 25,000) adds orders/session_restructure.py and changes, on
     # purpose: arms.py (whole cash, no risk budget), sessions.py (a clone's loss limit on capital), session_board.py (a
     # free retest row crashed the board), capital_plan.py (text), algo_gtt.py and autopick.py (the re-pick switch, OFF).
+    # The 15 Dec after-fall options playbook (strategy/after_fall_options.py, OFF until the owner turns it on) changes
+    # execution/options_paper.py on purpose: place_multileg / close_multileg take the book's settings as an optional
+    # argument and settle_strategy_positions an optional strategy_id; called without them they do what they did.
     allowed = {"orders/autopick.py", "orders/session_board.py", "orders/rules.py", "orders/broker.py", "orders/sessions.py",
                "orders/risk.py", "orders/entry_guards.py", "orders/ticks.py", "orders/arms.py", "orders/algo_gtt.py",
                "orders/paper.py", "orders/capital_plan.py", "orders/session_engine.py", "orders/strategy_v2.py",
-               "orders/session_restructure.py"}
+               "orders/session_restructure.py", "execution/options_paper.py"}
     assert [p for p in out.splitlines() if p not in allowed] == [] and dirty == ""
 
 
