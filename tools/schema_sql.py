@@ -62,8 +62,8 @@ ON_FIRST_USE = (
     "research.intraday_signals:ensure_tables", "research.market_pulse:ensure_tables",
     "research.regime_gate:ensure_tables", "research.report:ensure_tables", "research.scorecard:ensure_tables",
     "research.screener:ensure_tables", "research.tech_signals:ensure_tables", "scores.breadth:ensure_table",
-    "scores.signal_log:ensure_tables", "strategy.breakout_retest:ensure_tables", "strategy.positions:ensure_tables",
-    "strategy.preopen_checklist:ensure_tables",
+    "scores.signal_log:ensure_tables", "strategy.after_fall_options:ensure_tables",
+    "strategy.breakout_retest:ensure_tables", "strategy.positions:ensure_tables", "strategy.preopen_checklist:ensure_tables",
 )
 # Modules whose table is a module-level DDL string, executed where it is first needed.
 DDL_ONLY = ("data.ema_gap", "pipeline.premarket_report")

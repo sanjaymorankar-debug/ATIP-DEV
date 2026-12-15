@@ -175,11 +175,14 @@ def dhan_expiries(sym: str, dhan, day: date | None = None) -> list:
     return _expiries[key]
 
 
-def _dhan_rows(sym: str, dhan, ts: str, n_expiries: int) -> list:
-    """Dhan's option chain for the nearest n expiries, as option_chain_snapshot rows."""
+def _dhan_rows(sym: str, dhan, ts: str, n_expiries: int, extra_expiries=()) -> list:
+    """Dhan's option chain for the nearest n expiries (and any listed one of `extra_expiries`), as
+    option_chain_snapshot rows."""
     from data.dhan import _guarded
     rows = []
-    for exp in dhan_expiries(sym, dhan)[: max(1, int(n_expiries))]:
+    listed = dhan_expiries(sym, dhan)
+    want = {str(e)[:10] for e in (extra_expiries or ())}
+    for exp in listed[: max(1, int(n_expiries))] + [e for e in listed[max(1, int(n_expiries)):] if e in want]:
         body = _dhan_body(_guarded(dhan.option_chain, DHAN_UNDERLYINGS[sym], DHAN_INDEX_SEGMENT, exp), "option chain")
         spot = _f((body or {}).get("last_price"))
         for strike, legs in ((body or {}).get("oc") or {}).items():
@@ -212,9 +215,11 @@ def _store_chain(conn, rows: list, ts: str, source: str = "nse"):
                    source=f"{source}_option_chain", conn=conn)
 
 
-def snapshot_option_chain(symbol: str, conn=None, nse=None, source=None, dhan=None) -> dict:
+def snapshot_option_chain(symbol: str, conn=None, nse=None, source=None, dhan=None, extra_expiries=None) -> dict:
     """One snapshot of one underlying's chain. source "dhan" (config's chain_source, unless an NSE client is
-    passed) tries Dhan first and falls back to NSE when Dhan fails or returns nothing; "nse" asks NSE only."""
+    passed) tries Dhan first and falls back to NSE when Dhan fails or returns nothing; "nse" asks NSE only.
+    extra_expiries: listed expiries beyond the nearest `nearest_expiries` to take too, in the same snapshot (the
+    after-fall playbook's ~14-day expiry, strategy/after_fall_options.py)."""
     from db.schema import get_connection
     sym = symbol.upper()
     src = (source or ("nse" if nse is not None else settings().get("chain_source") or "dhan")).lower()
@@ -225,7 +230,8 @@ def snapshot_option_chain(symbol: str, conn=None, nse=None, source=None, dhan=No
             if dhan is None:
                 from data.dhan import get_dhan_client
                 dhan, _ = get_dhan_client()
-            rows = _dhan_rows(sym, dhan, ts, int(settings().get("nearest_expiries") or NEAREST_EXPIRIES))
+            rows = _dhan_rows(sym, dhan, ts, int(settings().get("nearest_expiries") or NEAREST_EXPIRIES),
+                              extra_expiries or ())
             used = "dhan"
         except Exception as e:
             from data.dhan_ws import safe

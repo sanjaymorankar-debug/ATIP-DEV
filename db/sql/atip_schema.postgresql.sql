@@ -5,7 +5,7 @@
 -- + ops.migrations.apply() + the tables created on first use). Do not edit by hand:
 -- change the code and run `python tools/schema_sql.py`.
 --
--- 290 tables, 129 indexes, 16 append-only triggers, and seed rows: schema_migrations (8), weight_config (106).
+-- 291 tables, 130 indexes, 16 append-only triggers, and seed rows: schema_migrations (8), weight_config (106).
 --
 --   createdb atip
 --   psql -d atip -v ON_ERROR_STOP=1 -f db/sql/atip_schema.postgresql.sql
@@ -1000,6 +1000,13 @@ CREATE TABLE IF NOT EXISTS paper_futures_trade (
             trade_id TEXT PRIMARY KEY, order_id TEXT, strategy_id TEXT, underlying TEXT, expiry DATE, side TEXT,
             lots BIGINT, lot_size BIGINT, price DOUBLE PRECISION, fees DOUBLE PRECISION, reason TEXT, at TIMESTAMP);
 
+CREATE TABLE IF NOT EXISTS paper_option_after_fall_log (
+    log_id TEXT PRIMARY KEY, session_date DATE NOT NULL, at TIMESTAMP NOT NULL, action TEXT NOT NULL, regime TEXT,
+    template TEXT, nifty DOUBLE PRECISION, nifty_prev_close DOUBLE PRECISION, nifty_chg_pct DOUBLE PRECISION, vix DOUBLE PRECISION, vix_prev_close DOUBLE PRECISION,
+    vix_chg_pct DOUBLE PRECISION, expiry DATE, days_to_expiry BIGINT, lots BIGINT, lot_size BIGINT, legs_json TEXT,
+    net_premium DOUBLE PRECISION, max_loss DOUBLE PRECISION, max_profit DOUBLE PRECISION, spare_cash DOUBLE PRECISION, position_id TEXT, realized_pnl DOUBLE PRECISION,
+    price_source TEXT, reason TEXT, detail_json TEXT);
+
 CREATE TABLE IF NOT EXISTS paper_option_strategy_leg (
             position_id TEXT NOT NULL, leg_no BIGINT NOT NULL, option_type TEXT NOT NULL, strike DOUBLE PRECISION NOT NULL,
             expiry DATE NOT NULL, side TEXT NOT NULL, lots BIGINT NOT NULL, qty BIGINT NOT NULL, role TEXT,
@@ -1773,6 +1780,8 @@ CREATE TABLE IF NOT EXISTS weight_config (
         regime TEXT DEFAULT 'ALL', active BIGINT DEFAULT 1,
         updated_at TIMESTAMP DEFAULT LOCALTIMESTAMP(0),
         UNIQUE(index_name,variable,regime));
+
+CREATE INDEX IF NOT EXISTS idx_after_fall_log_date ON paper_option_after_fall_log(session_date);
 
 CREATE INDEX IF NOT EXISTS idx_ai_usage_day ON ai_usage_log(day);
 

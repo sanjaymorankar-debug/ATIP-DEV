@@ -5,7 +5,7 @@
 -- + ops.migrations.apply() + the tables created on first use). Do not edit by hand:
 -- change the code and run `python tools/schema_sql.py`.
 --
--- 290 tables, 129 indexes, 16 append-only triggers, and seed rows: schema_migrations (8), weight_config (106).
+-- 291 tables, 130 indexes, 16 append-only triggers, and seed rows: schema_migrations (8), weight_config (106).
 --
 -- You normally DON'T need this: ATIP creates its own database on first
 -- start (python main.py). Use it to pre-build atip_data/atip.db:
@@ -822,6 +822,12 @@ CREATE TABLE paper_futures_position (
 CREATE TABLE paper_futures_trade (
             trade_id TEXT PRIMARY KEY, order_id TEXT, strategy_id TEXT, underlying TEXT, expiry DATE, side TEXT,
             lots INTEGER, lot_size INTEGER, price REAL, fees REAL, reason TEXT, at TIMESTAMP);
+CREATE TABLE paper_option_after_fall_log (
+    log_id TEXT PRIMARY KEY, session_date DATE NOT NULL, at TIMESTAMP NOT NULL, action TEXT NOT NULL, regime TEXT,
+    template TEXT, nifty REAL, nifty_prev_close REAL, nifty_chg_pct REAL, vix REAL, vix_prev_close REAL,
+    vix_chg_pct REAL, expiry DATE, days_to_expiry INTEGER, lots INTEGER, lot_size INTEGER, legs_json TEXT,
+    net_premium REAL, max_loss REAL, max_profit REAL, spare_cash REAL, position_id TEXT, realized_pnl REAL,
+    price_source TEXT, reason TEXT, detail_json TEXT);
 CREATE TABLE paper_option_strategy_leg (
             position_id TEXT NOT NULL, leg_no INTEGER NOT NULL, option_type TEXT NOT NULL, strike REAL NOT NULL,
             expiry DATE NOT NULL, side TEXT NOT NULL, lots INTEGER NOT NULL, qty INTEGER NOT NULL, role TEXT,
@@ -1484,6 +1490,7 @@ CREATE TABLE weight_config (
         UNIQUE(index_name,variable,regime));
 
 -- ---- indexes ----
+CREATE INDEX idx_after_fall_log_date ON paper_option_after_fall_log(session_date);
 CREATE INDEX idx_ai_usage_day ON ai_usage_log(day);
 CREATE INDEX idx_alert_log_created ON alert_log(created_at);
 CREATE INDEX idx_alert_log_key ON alert_log(dedupe_key, created_at);

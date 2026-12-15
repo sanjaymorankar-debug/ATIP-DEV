@@ -70,6 +70,8 @@ INVENTORY = {
     "paper_option_strategy_leg": ("financial", False, "kept (paper trade audit)"),
     "paper_option_strategy_trade": ("financial", False, "kept (paper trade audit)"),
     "paper_option_strategy_mark": ("financial", False, "kept with its position (daily marks)"),
+    # 15 Dec 2026: the after-fall options playbook's decision log (strategy/after_fall_options.py)
+    "paper_option_after_fall_log": ("financial", False, "kept (paper trial audit)"),
     "strategy": ("research", False, "tenant lifetime"),
     "prices_daily": ("market", False, "7 years (W39 history tier, db/purge.py)"),
     "order_book_pressure": ("market", False, "90 days (W39, db/purge.py SHORT tier)"),

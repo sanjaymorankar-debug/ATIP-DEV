@@ -593,14 +593,16 @@ def _trade(conn, pos, leg, side, qty, price, fees, source, reason, order_id, now
                   side, int(qty), float(price), float(fees), source, reason, now))
 
 
-def place_multileg(conn, order: dict, plan: dict) -> dict:
+def place_multileg(conn, order: dict, plan: dict, s=None) -> dict:
     """
     Open one strategy position from an OMS OPT order: every leg priced by leg_quote (the fill rule) from
     the latest stored chain, the structure's margin and cash checked, then ALL legs written in one
     transaction -- or nothing (status REJECTED with the reason). order: {order_id, strategy_id,
     strategy_version, quantity = structure lots}; plan: oms_order.legs_json (execution/option_intents.py).
+    s: the book's settings (default settings()); the after-fall playbook (strategy/after_fall_options.py, 15 Dec
+    2026) passes them with its own switch standing in for "enabled".
     """
-    s = settings()
+    s = s or settings()
     if not s["enabled"]:
         return _rej("the paper options book is off (config.json options.enabled)")
     ensure_tables(conn)
@@ -708,10 +710,10 @@ def _close(conn, pos, exits, reason, status, order_id, s):
     return round(pnl - fees, 2), round(fees, 2), flow
 
 
-def close_multileg(conn, position_id: str, order_id: str | None = None, reason: str = "ORDER") -> dict:
+def close_multileg(conn, position_id: str, order_id: str | None = None, reason: str = "ORDER", s=None) -> dict:
     """Close an open strategy position: every leg bought / sold back at the fill rule, all-or-nothing.
     An expired position is not closed here: settle_expired() settles it at intrinsic value."""
-    s = settings()
+    s = s or settings()
     ensure_tables(conn)
     pos = get_position(conn, position_id)
     if not pos or pos["status"] != "OPEN":
@@ -755,15 +757,15 @@ def fill_strategy_order(conn, order: dict) -> dict:
     return _rej(f"unknown option order action {plan.get('action')!r}")
 
 
-def settle_strategy_positions(conn, as_of=None, s=None) -> int:
+def settle_strategy_positions(conn, as_of=None, s=None, strategy_id: str | None = None) -> int:
     """Settle open strategy positions whose expiry is on or before `as_of`: each leg at its intrinsic value
     from the underlying's close ON the expiry day (an earlier close only once that day has passed with
-    no close stored). Returns the number of positions settled."""
+    no close stored). strategy_id: that strategy's positions only. Returns the number of positions settled."""
     s = s or settings()
     ensure_tables(conn)
     d = _d(as_of or date.today())
     n = 0
-    for pos in open_positions(conn):
+    for pos in open_positions(conn, strategy_id):
         exp = _d(pos["expiry"])
         if exp > d:
             continue
