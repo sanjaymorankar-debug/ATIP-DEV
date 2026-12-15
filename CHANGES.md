@@ -23,3 +23,5 @@ Restart ATIP with the new code. No migration to run; no data is changed. Apply t
 
 ## Not built, and why
 Short selling (lost money in the test), new breakout / pullback / squeeze / mean-reversion entries (in-sample only), automatic rotation (no reliable gain), new score weights (worse out of sample), a scheduled missed-swing job (the page has "Run now").
+
+**Deployed** to the VPS as 3e7a4f3 at 09:52 IST 15 Dec 2026.

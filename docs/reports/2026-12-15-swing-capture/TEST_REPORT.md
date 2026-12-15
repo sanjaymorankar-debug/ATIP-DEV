@@ -1,6 +1,6 @@
 # Test report: swing capture, 15 Dec 2026 (all times IST)
 
-Code under test: branch `claude/swing-capture-2026-12-15` (uncommitted) on GitHub master 74a5d5f. **The new code is not on the live server.**
+Code under test: branch `claude/swing-capture-2026-12-15` on GitHub master 74a5d5f; committed as 3e7a4f3 and **deployed to the live server at 09:52 IST 15 Dec** (section "Deploy" below, which supersedes the "not deployed" notes).
 
 ## Automated tests (Mac, about 07:10 to 07:23 IST)
 
@@ -41,3 +41,10 @@ Android debug build succeeded (2026.12.15.1, build 14). Not installed on a devic
 
 ## Paper trading of the new logic
 Not started: it needs the deploy.
+
+## Deploy (owner: "Yes, deploy it", 15 Dec; times IST)
+- 09:45 commit 3e7a4f3 pushed to GitHub master. Before it, 4 affected test files rerun on the commit: all passed, including the order-path guard.
+- 09:46 the deploy tool refused: seven files that do not run (tracker ×2, mobile ×4, one test file) were older copies on the server; all program files matched 74a5d5f. Backed up (atip-deploys/predeploy-2026-12-15/nonruntime.tar), brought level, dry run clean.
+- 09:51:39 stopped, 09:52:12 running 3e7a4f3 (pid 15386). Deployed during market hours, allowed while paper-only. Database and file backups taken first. Undo: `vps_deploy.py rollback --authorize`.
+- After: /health/live and /health/ready 200; public health 200; no new errors in the log. One missed-swing run stored (since 29 Oct: 364 up swings, 11 traded, 3 captured); page renders on the server; `bracket_partial` column present; price guard reports JSWDULUX; no rotation suggestion.
+- Not checked: the signed-in page in a browser on the live site; the guard acting inside a live auto-pick.
