@@ -48,3 +48,11 @@ Not started: it needs the deploy.
 - 09:51:39 stopped, 09:52:12 running 3e7a4f3 (pid 15386). Deployed during market hours, allowed while paper-only. Database and file backups taken first. Undo: `vps_deploy.py rollback --authorize`.
 - After: /health/live and /health/ready 200; public health 200; no new errors in the log. One missed-swing run stored (since 29 Oct: 364 up swings, 11 traded, 3 captured); page renders on the server; `bracket_partial` column present; price guard reports JSWDULUX; no rotation suggestion.
 - Not checked: the signed-in page in a browser on the live site; the guard acting inside a live auto-pick.
+
+## ATR swing exits applied (owner: "Yes, apply to all", 10:32 IST 15 Dec)
+- Sessions S1, S5, S6, S7, S8, S9, S13 (PAPER, rank-fill): stop 2×ATR14 (3–10 %), from +2×ATR trail 3×ATR (3–15 %), no fixed target, 20 days.
+- **Exits only.** The `apply_atr_swing` preset also adds the breadth gate and a Rs 10,000 minimum buy, which would have changed S5's entries, so each arm was written with its own entry rules kept. Do not run that CLI on S5 without changing it first.
+- 20 live stop/target orders unchanged: the 6 open trades (S5, S6, S7, S8, S9, S13) finish on their old exits.
+- Checked: arms read back; S5 minimum buy unchanged; a new buy gets no fixed target (e.g. ICICIBANK stop 4.4 %, trail 6.7 %); health 200.
+- Undo: previous arms saved in `atip-deploys/atr-swing-2026-12-15/before-*.json`; database dump taken first.
+- There is no longer a control session on the old 2 % stop.
