@@ -103,6 +103,11 @@ POSTMARKET_CATCHUP_TIME = "18:30"
 # NSE's full Bhavcopy (the file with delivery) comes out in the evening, after
 # the post-market run.
 EOD_LATE_RUN_TIME = "19:30"
+# 19 Dec 2026: NSE's F&O bhavcopy comes out later than both fetches that looked for it -- 16:45 (only ever the
+# previous session's) and the evening re-score, usually 18:00-18:40. NSE's own Last-Modified over the 60 sessions to
+# 18 Dec 2026: out by 18:40 on 6, 19:20 on 39, 20:00 on 55, 20:45 on 58 (median 19:03; one at 22:24, one the next
+# morning), so 16 of the 17 sessions from 25 Nov to 17 Dec were stored a session late. 16:45 the next day stays the net.
+FO_LATE_TIMES = ("19:20", "20:00", "20:45")
 # Two of a session's inputs are published by NSE only in the evening, after
 # the 16:45 run: FII/DII cash-market flows (provisional; 2026-09-21's were out
 # by 18:22, and at 16:45 NSE still serves the previous session's -- there is
@@ -1335,6 +1340,30 @@ def run_fii_dii_watch():
     run_job("fii_dii_watch", settle_session_flows, td, final)
 
 
+def run_fo_late():
+    """FO_LATE_TIMES on a trading day: the session's own F&O bhavcopy (OI / PCR / max pain, option contracts) once NSE
+    has published it. Nothing, not even a pipeline_log row, when it is stored already. It stores the file only: the
+    evening's scores and signals are not computed again. Nothing either before the session's FII/DII is in:
+    data/derivatives.store would write a PCR-only fii_dii_market row ahead of it, and settle_session_flows, still
+    waiting for the flows, fetches this file itself once they come."""
+    if not is_market_day() or not _debounce("fo_late"):
+        return
+    td = date.today()
+    try:
+        from db.schema import get_connection
+        conn = get_connection()
+        try:
+            stored = conn.execute("SELECT 1 FROM fo_underlying_daily WHERE date=? LIMIT 1", (str(td),)).fetchone()
+        finally:
+            conn.close()
+        if stored or not _evening_data(td)[0]:
+            return
+        from data.derivatives import run_fo_pipeline
+        run_job("fo_bhavcopy", run_fo_pipeline, td, 5)
+    except Exception as e:
+        log.warning(f"  F&O bhavcopy (late): {e}")
+
+
 def _recheck_data_quality():
     """19 Nov 2026: the 16:48 data-quality run finds the session's index closes
     missing (NSE's file comes in the evening; 18 Nov's was stored at 17:00:04)
@@ -2272,6 +2301,8 @@ def start_scheduler():
     schedule.every().day.at(POSTMARKET_RUN_TIME).do(run_postmarket)
     schedule.every().day.at(POSTMARKET_CATCHUP_TIME).do(run_postmarket_if_missing)
     schedule.every().day.at(EOD_LATE_RUN_TIME).do(run_eod_late)
+    for at in FO_LATE_TIMES:
+        schedule.every().day.at(at).do(run_fo_late)
     t = datetime.strptime(FII_DII_WATCH_START, "%H:%M")
     while t <= datetime.strptime(FII_DII_WATCH_END, "%H:%M"):
         schedule.every().day.at(t.strftime("%H:%M")).do(run_fii_dii_watch)
