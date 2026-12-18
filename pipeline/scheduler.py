@@ -1624,6 +1624,7 @@ def _schedule_w29_jobs():
     _schedule_w34_jobs()
     _schedule_w35_jobs()
     schedule.every().day.at("16:20").do(_w37_options_settle)           # W37 (ENT-15)
+    schedule.every().day.at("15:15").do(_after_fall_options)           # 15 Dec 2026: after-fall playbook (paper)
     schedule.every().day.at("08:10").do(_w37_vault_expiry)             # W37 (ENT-06)
     schedule.every().day.at("07:50").do(_w38_compliance)              # W38 (SEC-05)
     _schedule_w39_jobs()
@@ -1931,6 +1932,24 @@ def _w37_options_settle():
             run_job("options_strategy_marks", mark_strategy_positions)
     except Exception as e:
         log.warning(f"  Options expiry: {e}")
+
+
+def _after_fall_options():
+    """15 Dec 2026: the after-fall options playbook (strategy/after_fall_options.py), PAPER only: on a 1.16 %+ NIFTY
+    fall day a 14-day put spread chosen by the India VIX move, out after 5 sessions. Off unless config.json
+    after_fall_options.enabled; quiet (no pipeline_log row) while off."""
+    if not is_market_day():
+        return
+    try:
+        from strategy.after_fall_options import run as after_fall_run, settings as af_settings
+        try:
+            on = af_settings()["enabled"]
+        except ValueError:                           # a bad figure in its block: run_job records and alerts it
+            on = True
+        if on:
+            run_job("after_fall_options", after_fall_run)
+    except Exception as e:
+        log.warning(f"  After-fall options: {e}")
 
 
 def _w37_vault_expiry():

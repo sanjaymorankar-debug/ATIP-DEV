@@ -70,6 +70,8 @@ INVENTORY = {
     "paper_option_strategy_leg": ("financial", False, "kept (paper trade audit)"),
     "paper_option_strategy_trade": ("financial", False, "kept (paper trade audit)"),
     "paper_option_strategy_mark": ("financial", False, "kept with its position (daily marks)"),
+    # 15 Dec 2026: the after-fall options playbook's decision log (strategy/after_fall_options.py)
+    "paper_option_after_fall_log": ("financial", False, "kept (paper trial audit)"),
     "strategy": ("research", False, "tenant lifetime"),
     # 15 Dec 2026: the missed-swing view (research/swing_capture/live.py)
     "missed_swing_runs": ("research", False, "kept: the last 8 runs of each swing size"),

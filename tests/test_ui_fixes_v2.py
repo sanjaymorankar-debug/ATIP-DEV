@@ -389,10 +389,13 @@ def test_order_paths_are_untouched():
     # The 15 Dec swing-capture study adds orders/price_guard.py (auto-pick passes over a stock whose own bars are on a
     # mixed price basis; its hooks are in autopick.py) and orders/rotation.py (advice only, it sells nothing), and
     # changes arms.py, sessions.py and rules.py (optional half-booking; the ATR swing preset, applied to nothing).
+    # The 15 Dec after-fall options playbook (strategy/after_fall_options.py, OFF until the owner turns it on) changes
+    # execution/options_paper.py on purpose: place_multileg / close_multileg take the book's settings as an optional
+    # argument and settle_strategy_positions an optional strategy_id; called without them they do what they did.
     allowed = {"orders/price_guard.py", "orders/rotation.py", "orders/autopick.py", "orders/session_board.py", "orders/rules.py", "orders/broker.py", "orders/sessions.py",
                "orders/risk.py", "orders/entry_guards.py", "orders/ticks.py", "orders/arms.py", "orders/algo_gtt.py",
                "orders/paper.py", "orders/capital_plan.py", "orders/session_engine.py", "orders/strategy_v2.py",
-               "orders/session_restructure.py"}
+               "orders/session_restructure.py", "execution/options_paper.py"}
     assert [p for p in out.splitlines() if p not in allowed] == [] and dirty == ""
 
 
