@@ -32,6 +32,9 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
+      # ATIP runs on IST (the VPS, the Dockerfile's TZ). On the runner's UTC, "today" is another day than the reports'
+      # IST day from 00:00 to 05:30 IST, and tests/test_session_reports.py failed every night push (19 Dec 2026).
+      TZ: Asia/Kolkata
       ATIP_TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/atip_test
     steps:
       - uses: actions/checkout@v4

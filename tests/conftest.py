@@ -42,6 +42,12 @@ def _isolated(tmp_path, monkeypatch):
     # The 08:45 pre-open gate (ops/preopen_health.py) would run its real checks from 08:45 IST -- Dhan unreachable
     # in a test -- and hold every auto-pick pass. Off for every test; tests/test_instruments_preopen_bhav.py turns it on.
     monkeypatch.setenv("ATIP_PREOPEN_GATE", "off")
+    # KGF-03's "no new swing entry after 14:45 IST" reads the real clock: every suite run after 14:45 on the machine's
+    # clock (20:15 IST on GitHub's UTC runners) failed 30 auto-pick, board and report tests (until 19 Dec 2026).
+    # "24:00" is never reached; tests/test_kite_formula_fix_2026_11_16.py puts the real cut-off back and checks it.
+    import orders.arms as arms
+    monkeypatch.setattr(arms, "_real_no_entry_after", arms.NO_ENTRY_AFTER, raising=False)
+    monkeypatch.setattr(arms, "NO_ENTRY_AFTER", "24:00")
     # The paper capital plan (orders/capital_plan.py) reads atip_data/config.json relative to the working directory:
     # since 16 Nov 2026 the live file has a plan block, and its 10 % cap refused the fixtures' Rs 25,000 sessions on a
     # Rs 1,00,000 test pool (90 failed + 11 errors, 17 Nov 04:01 IST). No plan unless a test writes one

@@ -243,7 +243,9 @@ def test_a_stock_falling_through_its_signal_close_is_skipped_and_logged(paper):
 
 
 def test_the_1445_cutoff_stops_new_picks_and_holds_a_queued_one(paper, monkeypatch):
-    from orders import rules, sessions
+    from orders import arms, rules, sessions
+    assert arms._real_no_entry_after == "14:45"                               # conftest switches it off elsewhere
+    monkeypatch.setattr(arms, "NO_ENTRY_AFTER", arms._real_no_entry_after)
     _signals(ACME=(80, "BUY", 100.0))
     _sessions("S1")
     late = datetime.combine(TODAY, datetime.min.time()).replace(hour=14, minute=46)

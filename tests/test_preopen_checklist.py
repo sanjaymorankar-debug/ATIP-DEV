@@ -531,13 +531,12 @@ def test_api_page_and_home_card(client, monkeypatch):
     from db.schema import get_connection
     from strategy import preopen_checklist as PC
     c, h = client
+    monkeypatch.setattr(PC, "now_ist", lambda: DAY)       # the fake sources are dated DAY: on a later day they are stale
     assert c.get("/api/preopen").json()["today"] is None
     assert c.get("/api/preopen?compact=1").json()["notify"] is None
     conn = get_connection()
     try:
-        now = PC.now_ist().replace(hour=9, minute=0, second=20, microsecond=0)
-        PC.compute  # noqa: B018
-        row = PC.compute(conn, "0900", now, _src())
+        row = PC.compute(conn, "0900", DAY, _src())
         PC.store(conn, row)
     finally:
         conn.close()
