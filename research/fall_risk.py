@@ -153,6 +153,17 @@ def load_closes(conn) -> dict:
     return {s: pd.Series(v, dtype=float).sort_index() for s, v in by.items()}
 
 
+def _closes(closes: dict, series: str, before=None) -> pd.Series:
+    """The stored closes of `series`, only those dated before `before` when given. Always date-indexed: an empty
+    pd.Series has a number index, and comparing that with a date raises TypeError (19 Dec 2026: the VPS had no US VIX
+    or India VIX row before its first backfill, so `status` crashed)."""
+    c = closes.get(series)
+    if c is None or c.dropna().empty:
+        return pd.Series(dtype=float, index=pd.DatetimeIndex([]))
+    c = c.dropna()
+    return c if before is None else c[c.index < before]
+
+
 def _before(series: pd.Series, index: pd.DatetimeIndex) -> pd.Series:
     """Value of `series` on its last date strictly before each date of `index` (a US close is 02:30 IST next day)."""
     s = series.dropna().sort_index()
@@ -167,11 +178,8 @@ def _before(series: pd.Series, index: pd.DatetimeIndex) -> pd.Series:
 def frame(closes: dict, as_of=None, fall_pct: float = FALL_PCT) -> pd.DataFrame:
     """One row per Nifty session (and one for `as_of`, whose target is unknown): the features and `fall`.
     Every close dated on or after `as_of` is ignored: a part-day Yahoo bar must not leak into the morning's inputs."""
-    nifty = closes.get(NIFTY, pd.Series(dtype=float)).dropna()
-    vix = closes.get(INDIA_VIX, pd.Series(dtype=float)).dropna()
     cut = pd.Timestamp(as_of) if as_of is not None else None
-    if cut is not None:
-        nifty, vix = nifty[nifty.index < cut], vix[vix.index < cut]
+    nifty, vix = _closes(closes, NIFTY, cut), _closes(closes, INDIA_VIX, cut)
     if nifty.empty:
         return pd.DataFrame()
     idx = nifty.index.union(pd.DatetimeIndex([cut])) if cut is not None else nifty.index
@@ -185,9 +193,7 @@ def frame(closes: dict, as_of=None, fall_pct: float = FALL_PCT) -> pd.DataFrame:
     d["fall"] = (d.ret <= -fall_pct / 100).astype(float).where(d.ret.notna())
     d = d.iloc[1:].copy()                 # as the study: the first session (no previous close) goes before the lags
     for s, (col, kind) in GLOBAL.items():
-        c = closes.get(s, pd.Series(dtype=float)).dropna()
-        if cut is not None:
-            c = c[c.index < cut]
+        c = _closes(closes, s, cut)
         mv = np.log(c / c.shift()) if kind == "log" else c / c.shift() - 1
         d[col] = _before(mv, d.index)
     d["r1"] = d.ret.shift()
@@ -278,22 +284,22 @@ def assess(conn, as_of=None, closes: dict | None = None, fall_pct: float = FALL_
     full = hist[FEATURES + ["fall"]].dropna()
     out["sessions"] = len(full)
     if len(full) < MIN_SESSIONS:
+        none = [s for s in MODEL_SERIES if _closes(closes, s, as_of).empty]
         return {**out, "status": "INSUFFICIENT",
-                "reason": f"needs {MIN_SESSIONS} sessions with every input, has {len(full)} "
+                "reason": f"needs {MIN_SESSIONS} sessions with every input, has {len(full)}"
+                          + (f"; nothing stored for {', '.join(none)}" if none else "") + " "
                           f"(backfill: python -m research.fall_risk backfill --apply)"}
     # stale inputs: each series' last close must be recent, and Nifty's must be the previous session's
     stale = []
     for s in MODEL_SERIES:
-        c = closes.get(s, pd.Series(dtype=float)).dropna()
-        c = c[c.index < as_of]
+        c = _closes(closes, s, as_of)
         if c.empty or (as_of - c.index[-1]).days > STALE_DAYS:
             stale.append(f"{s} (last {c.index[-1].date() if not c.empty else 'never'})")
     prev = _prev_session(as_of.date())
     last_nifty = hist.index[-1].date()
     if last_nifty < prev:
         stale.append(f"nifty50 close for {prev} (last {last_nifty})")
-    vx = closes.get(INDIA_VIX, pd.Series(dtype=float)).dropna()
-    vx = vx[vx.index < as_of]
+    vx = _closes(closes, INDIA_VIX, as_of)
     if not vx.empty and vx.index[-1].date() < prev:
         stale.append(f"india_vix close for {prev} (last {vx.index[-1].date()})")
     row = d.loc[as_of, FEATURES]

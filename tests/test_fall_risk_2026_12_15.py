@@ -188,6 +188,28 @@ def test_a_stale_input_gives_no_band():
     assert res["status"] == "STALE" and "nifty50 close for 2026-12-11" in res["reason"]
 
 
+@pytest.mark.parametrize("empty", [["us_vix"], [FR.INDIA_VIX], ["us_vix", FR.INDIA_VIX], list(FR.GLOBAL)])
+def test_a_series_with_no_rows_at_all_is_reported_not_a_crash(conn, empty):
+    """The VPS before its first backfill (19 Dec 2026): no US VIX or India VIX row. An empty pd.Series has no date
+    index, so comparing it with the morning's date raised TypeError and `status` crashed."""
+    store(conn, {s: c for s, c in synthetic(900).items() if s not in empty})
+    res = FR.assess(conn, MON.date())
+    assert res["status"] == "INSUFFICIENT" and res["sessions"] == 0
+    for s in empty:
+        assert s in res["reason"]
+    assert "backfill --apply" in FR.format_line(res)
+
+
+def test_nothing_stored_at_all_is_no_data(conn):
+    assert FR.assess(conn, MON.date())["status"] == "NO_DATA"
+
+
+def test_cli_status_works_before_the_first_backfill(conn, capsys):
+    store(conn, {s: c for s, c in synthetic(60).items() if s not in ("us_vix", FR.INDIA_VIX)})
+    out = FR.main(["status", "--date", "2026-12-14"])
+    assert out["setting"] == "OFF" and out["status"] == "INSUFFICIENT" and "us_vix" in out["line"]
+
+
 def test_atips_own_rows_fill_a_day_yahoo_has_not_published(conn):
     closes = synthetic(40)
     closes[FR.NIFTY] = closes[FR.NIFTY].iloc[:-1]
