@@ -59,7 +59,7 @@ ON_FIRST_USE = (
     "portfolio.ab_report:ensure_table", "portfolio.cash_flows:ensure_table", "portfolio.post_market_rca:ensure_table",
     "quant.risk_model:ensure_tables", "research.earnings_surprise:ensure_tables", "research.swing_capture.live:ensure_tables",
     "research.event_calendar:ensure_tables", "research.global_sync:ensure_tables",
-    "research.intraday_signals:ensure_tables", "research.market_pulse:ensure_tables",
+    "research.fall_risk:ensure_tables", "research.intraday_signals:ensure_tables", "research.market_pulse:ensure_tables",
     "research.regime_gate:ensure_tables", "research.report:ensure_tables", "research.scorecard:ensure_tables",
     "research.screener:ensure_tables", "research.tech_signals:ensure_tables", "scores.breadth:ensure_table",
     "scores.signal_log:ensure_tables", "strategy.breakout_retest:ensure_tables", "strategy.positions:ensure_tables",

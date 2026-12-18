@@ -264,6 +264,22 @@ def check_fii_alert(trade_date=None):
         return True
     return False
 
+def check_nifty_fall_alert(trade_date=None):
+    """Fall risk (research/fall_risk.py, 14 Dec 2026 study): once a day, when Nifty's latest print is 1.16 %
+    (about 300 points) below the previous close, with India VIX's change since its close -- CALM under +10 %,
+    PANIC at +10 % or more. Nothing unless the owner has set session_settings fall_risk_alerts ON."""
+    from research import fall_risk as FR
+    if trade_date is None: trade_date=date.today()
+    conn=get_connection()
+    try:
+        if not FR.enabled(conn): return False
+        f=FR.fall_now(conn,trade_date)
+    finally: conn.close()
+    if not f or not f["fell"]: return False
+    out=notify(fmt("🔻",f"Nifty {FR.FALL_POINTS} points down",FR.alert_text(f)),
+               severity="warning",key=f"nifty_fall300:{trade_date}")
+    return not out["duplicate"] and (out["recorded"] or out["sent"])
+
 def send_failure_alert(job_name, error):
     send_telegram(fmt("❌","Pipeline Failure",f"<b>Job:</b> {job_name}\n<b>Error:</b> {_html(str(error)[:300])}"),
                   category="job",severity="error",key=f"job_failed:{job_name}")
@@ -475,6 +491,11 @@ def send_morning_digest(trade_date=None, now=None):
             pc=PC.latest_run(conn,now.date()); gl=PC.latest_gift(conn)
         except Exception as e:
             log.warning(f"  Morning digest: pre-open checklist unavailable: {e}"); pc=gl=None
+        try:                                        # 14 Dec 2026 study: None while fall_risk_alerts is OFF
+            from research.fall_risk import brief_line
+            fall_line=brief_line(conn,now)
+        except Exception as e:
+            log.warning(f"  Morning digest: fall risk unavailable: {e}"); fall_line=None
     finally:
         conn.close()
 
@@ -523,6 +544,7 @@ def send_morning_digest(trade_date=None, now=None):
                     +(f" ({_html(glb['global_sentiment'])})" if glb["global_sentiment"] else "")
                     +(", "+", ".join(us)+when if us else "")
                     +("" if str(glb["date"])[:10]==today else f" — fetched {str(glb['date'])[:10]}, none today"))
+    if fall_line: body.append(fall_line)
     # BR-01: a US session that closes on or after the scores' date ran after India's close, so the scores miss it
     if glb and (us_close or str(glb["date"])[:10]) >= td[:10]:
         ov=_overnight_line(glb,us_close,td)

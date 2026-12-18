@@ -5,7 +5,7 @@
 -- + ops.migrations.apply() + the tables created on first use). Do not edit by hand:
 -- change the code and run `python tools/schema_sql.py`.
 --
--- 292 tables, 130 indexes, 16 append-only triggers, and seed rows: schema_migrations (8), weight_config (106).
+-- 293 tables, 130 indexes, 16 append-only triggers, and seed rows: schema_migrations (8), weight_config (106).
 --
 -- You normally DON'T need this: ATIP creates its own database on first
 -- start (python main.py). Use it to pre-build atip_data/atip.db:
@@ -312,6 +312,10 @@ CREATE TABLE exec_algo_parent (
 CREATE TABLE execution_impact_calibration (
             id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TIMESTAMP, n_fills INTEGER, y REAL,
             residual_bps REAL, adopted INTEGER, detail_json TEXT);
+CREATE TABLE fall_risk_log (
+        date DATE NOT NULL PRIMARY KEY, computed_at TIMESTAMP, status TEXT, band TEXT, prob REAL, high_cut REAL,
+        median_cut REAL, india_vix REAL, auc REAL, top10_fell_pct REAL, base_pct REAL, oos_days INTEGER,
+        sessions INTEGER, inputs_json TEXT);
 CREATE TABLE fii_dii_market (
         id INTEGER PRIMARY KEY AUTOINCREMENT, date DATE NOT NULL UNIQUE,
         fii_buy_cr REAL, fii_sell_cr REAL, fii_net_cr REAL,

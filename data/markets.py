@@ -26,6 +26,10 @@ GLOBAL_TICKERS = {
     # W27 (DP-12): the rest of the US Treasury curve -- 13-week, 5-year, 30-year yields
     "us_3m":"^IRX","us_5y":"^FVX","us_30y":"^TYX",
 }
+# Fall risk (research/fall_risk.py, 14 Dec 2026): series kept only as daily history in global_market_history, never
+# in the global_markets snapshot row (that table has no columns for them). Nifty 50 is the same 'nifty50' series
+# research/market_pulse.nifty_history() keeps.
+HISTORY_ONLY_TICKERS = {"us_vix": "^VIX", "india_vix": "^INDIAVIX", "nifty50": "^NSEI"}
 # No free, reliable daily India 10-year G-sec series is available through yfinance;
 # it is left out rather than approximated (see docs/W27 handoff).
 YIELD_SERIES = ("us_3m","us_5y","us_10y","us_30y")
@@ -176,9 +180,10 @@ def store_history(conn, data, tickers_by_col, source="yfinance") -> int:
 
 
 def backfill_global_history(period="5y", series=None) -> dict:
-    """DP-12 history depth: daily closes of every GLOBAL_TICKERS series for `period`
-    (yfinance period string: 1y / 5y / max). Idempotent."""
-    cols = {c: t for c, t in GLOBAL_TICKERS.items() if not series or c in series}
+    """DP-12 history depth: daily closes of every GLOBAL_TICKERS series, and the HISTORY_ONLY_TICKERS ones (US VIX,
+    India VIX, Nifty 50 for research/fall_risk.py), for `period` (yfinance period string: 1mo / 1y / 5y / 10y / max).
+    `series`: only these. Idempotent: a stored day is replaced by Yahoo's close."""
+    cols = {c: t for c, t in {**GLOBAL_TICKERS, **HISTORY_ONLY_TICKERS}.items() if not series or c in series}
     try:
         data = _yf_download(list(cols.values()), period=period, interval="1d", group_by="ticker",
                            progress=False, auto_adjust=True)
