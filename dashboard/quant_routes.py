@@ -31,6 +31,7 @@ here creates an intent, a risk decision or an order.
 # No `from __future__ import annotations` (FastAPI must see the real Request class).
 import json
 import threading
+from datetime import date
 
 from fastapi.responses import HTMLResponse, JSONResponse
 
@@ -67,6 +68,15 @@ def register(app, guard, Req, get_connection, json_safe):
     def latest(conn):
         r = conn.execute("SELECT MAX(as_of) FROM quant_factor_score").fetchone()[0]
         return str(r)[:10] if r else None
+
+    def score_date(conn, as_of):
+        """The date asked for (ValueError when it is not one), else the latest with scores, else None."""
+        if not as_of:
+            return latest(conn)
+        try:
+            return date.fromisoformat(str(as_of)[:10]).isoformat()
+        except ValueError:
+            raise ValueError("as_of must be a date, YYYY-MM-DD") from None
 
     def bg(fn):
         def run():
@@ -174,13 +184,15 @@ def register(app, guard, Req, get_connection, json_safe):
     async def api_quant_scores(as_of: str = None, key: str = None, symbol: str = None, limit: int = 200):
         conn = conn_ready()
         try:
-            a = as_of or latest(conn)
+            a = score_date(conn, as_of)
             q, args = "SELECT * FROM quant_factor_score WHERE as_of=?", [a]
             if key:
                 q += " AND factor_key=?"; args.append(key)
             if symbol:
                 q += " AND symbol=?"; args.append(symbol.upper())
             return JSONResponse(json_safe(rows(conn, q + " ORDER BY factor_key, score DESC LIMIT ?", args + [int(limit)])))
+        except ValueError as e:
+            return err(e)
         finally:
             conn.close()
 
@@ -189,10 +201,12 @@ def register(app, guard, Req, get_connection, json_safe):
                                  sector: str = None, by: str = None):
         conn = conn_ready()
         try:
-            a = as_of or latest(conn)
+            a = score_date(conn, as_of)
             if by == "sector":
                 return JSONResponse(json_safe(EN.sector_rankings(conn, a, key)))
             return JSONResponse(json_safe(EN.rankings(conn, a, key, top, bottom, sector)))
+        except ValueError as e:
+            return err(e)
         finally:
             conn.close()
 
@@ -327,7 +341,7 @@ def register(app, guard, Req, get_connection, json_safe):
         b = await body(request)
         conn = conn_ready()
         try:
-            return JSONResponse(json_safe(PF.build(conn, b.pop("as_of", None) or latest(conn), b)))
+            return JSONResponse(json_safe(PF.build(conn, score_date(conn, b.pop("as_of", None)), b)))
         except BAD as e:
             return err(e)
         finally:

@@ -143,6 +143,8 @@ def build(conn, as_of, spec: dict, store=True) -> dict:
     quant_portfolio + positions + exposures."""
     from quant.engine import sectors as _sectors
     key, top = spec["key"], int(spec.get("top_n", 20))
+    if not as_of:
+        raise ValueError("no quant scores are stored yet (run the factor engine first)")
     rows = conn.execute("SELECT symbol, score FROM quant_factor_score WHERE as_of=? AND factor_key=? "
                         "ORDER BY score DESC", (str(as_of), key)).fetchall()
     if not rows:

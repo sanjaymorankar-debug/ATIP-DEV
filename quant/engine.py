@@ -22,6 +22,7 @@ rank, sector, sector_rank, universe_size. Re-running a date replaces its rows.
 
 rankings(conn, as_of, key, top=None, bottom=None, sector=None)   top/bottom N
 sector_rankings(conn, as_of, key)                                  industries ranked by mean score
+Both return [] for as_of None: no date has scores yet (quant.enabled is off by default).
 """
 
 from __future__ import annotations
@@ -174,6 +175,8 @@ def _store(conn, as_of, rows, keys):
 
 
 def rankings(conn, as_of, key, top=None, bottom=None, sector=None) -> list:
+    if not as_of:                   # str(None) is not a date: PostgreSQL refuses it (17 Dec 2026)
+        return []
     q = "SELECT symbol, raw, score, `rank`, sector, sector_rank FROM quant_factor_score WHERE as_of=? AND factor_key=?"
     args = [str(as_of), key]
     if sector:
@@ -187,6 +190,8 @@ def rankings(conn, as_of, key, top=None, bottom=None, sector=None) -> list:
 
 
 def sector_rankings(conn, as_of, key) -> list:
+    if not as_of:
+        return []
     rows = conn.execute("SELECT sector, AVG(score), COUNT(*) FROM quant_factor_score WHERE as_of=? AND factor_key=? "
                         "AND sector IS NOT NULL GROUP BY sector HAVING COUNT(*)>=3 ORDER BY AVG(score) DESC",
                         (str(as_of), key)).fetchall()
