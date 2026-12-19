@@ -16,7 +16,8 @@ Sessions: enterprise_session stores only the SHA-256 digest of the token, with
 tenant, expiry, IP and user agent; logout / password change / disable revoke them.
 
 Password reset: an admin issues a one-time reset token (digest stored, 30-minute
-expiry) and hands it to the user out of band; ATIP sends no e-mail.
+expiry) and hands it to the user out of band; ATIP sends no e-mail. A reset ends the
+automatic lock; a PENDING, DISABLED or hand-LOCKED account stays so until an admin acts.
 
 W8 refresh tokens: login also returns a refresh token (atf_..., digest stored in
 enterprise_refresh_token, enterprise.refresh_days = 14). refresh() exchanges it ONCE
@@ -389,8 +390,11 @@ def reset_password(conn, reset_token, new) -> None:
     if not r or r[2] or str(r[1]) < str(_now()):
         raise AuthError("reset token invalid or expired")
     _pw_check(new)
-    conn.execute("UPDATE enterprise_user SET password_hash=?, status='ACTIVE', failed_logins=0, locked_until=NULL, "
-                 "must_change_password=0, updated_at=? WHERE user_id=?", (S.hash_password(new), _now(), r[0]))
+    # 19 Dec 2026: a reset ends the automatic lock (the one with a locked_until) and no other status. It used to set
+    # ACTIVE always, which opened accounts still PENDING and ones an administrator had DISABLED or locked by hand.
+    conn.execute("UPDATE enterprise_user SET password_hash=?, status=CASE WHEN status='LOCKED' AND locked_until IS NOT "
+                 "NULL THEN 'ACTIVE' ELSE status END, failed_logins=0, locked_until=NULL, must_change_password=0, "
+                 "updated_at=? WHERE user_id=?", (S.hash_password(new), _now(), r[0]))
     conn.execute("UPDATE enterprise_password_reset SET used_at=? WHERE token_hash=?", (_now(), S.digest(reset_token)))
     revoke_sessions(conn, r[0])
     audit.record(conn, "user.password_reset", user_id=r[0], actor=r[0], commit=False)
