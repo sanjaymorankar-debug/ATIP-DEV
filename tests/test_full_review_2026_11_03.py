@@ -304,8 +304,10 @@ def test_trade_of_the_day_alert_survives_missing_scores_and_market_health(temp_d
 def test_the_holiday_calendar_says_when_it_runs_out():
     from utils.trading_calendar import calendar_gap
     assert calendar_gap(date(2026, 11, 3)) is None
-    assert "2027" in calendar_gap(date(2026, 12, 5))                      # December: next year's list is missing
-    assert "every weekday reads as a trading day" in calendar_gap(date(2027, 1, 26))
+    assert calendar_gap(date(2026, 12, 5)) is None                        # 2027 is listed (NSE/CMTR/78111)
+    assert calendar_gap(date(2027, 1, 26)) is None
+    assert "2028" in calendar_gap(date(2027, 12, 5))                      # December: next year's list is missing
+    assert "every weekday reads as a trading day" in calendar_gap(date(2028, 1, 26))
 
 
 # ── design system ──────────────────────────────────────────────────────────────────────────────

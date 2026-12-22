@@ -492,6 +492,7 @@ Branch `claude/full-review-2026-11-03` (from master `29b488e`). Reports: `docs/r
 - A server-side Buy lock.
 - Moving the evening jobs out of the 21:00 stop window.
 - Add NSE's 2027 holidays.
+  - Done 22 Dec 2026: all 19 dates from NSE circular NSE/CMTR/78111 are in utils/trading_calendar.py (Muhurat Fri 29 Oct 2027).
 - S1's target is 4 %; the others are 3 %.
 
 ---

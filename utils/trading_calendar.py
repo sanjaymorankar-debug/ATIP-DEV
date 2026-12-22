@@ -65,12 +65,35 @@ NSE_HOLIDAYS = {
     date(2026, 11, 10),  # Diwali-Balipratipada
     date(2026, 11, 24),  # Prakash Gurpurb Sri Guru Nanak Dev
     date(2026, 12, 25),  # Christmas
+
+    # 2027 — NSE CM segment, official: NSE circular NSE/CMTR/78111 (Ref. 173/2026)
+    # dated 2026-12-22, read 2026-12-22 (10 weekday + 9 Saturday/Sunday holidays).
+    date(2027, 1, 26),   # Republic Day
+    date(2027, 3, 6),    # Mahashivratri (Saturday)
+    date(2027, 3, 10),   # Id-Ul-Fitr (Ramadan Eid)
+    date(2027, 3, 22),   # Holi
+    date(2027, 3, 26),   # Good Friday
+    date(2027, 4, 14),   # Dr. Baba Saheb Ambedkar Jayanti
+    date(2027, 4, 15),   # Shri Ram Navami
+    date(2027, 4, 19),   # Shri Mahavir Jayanti
+    date(2027, 5, 1),    # Maharashtra Day (Saturday)
+    date(2027, 5, 17),   # Bakri Id
+    date(2027, 6, 16),   # Muharram
+    date(2027, 8, 15),   # Independence Day (Sunday)
+    date(2027, 9, 4),    # Ganesh Chaturthi (Saturday)
+    date(2027, 10, 2),   # Mahatma Gandhi Jayanti (Saturday)
+    date(2027, 10, 9),   # Dussehra (Saturday)
+    date(2027, 10, 29),  # Diwali Laxmi Pujan (Friday; Muhurat session is special)
+    date(2027, 10, 30),  # Diwali-Balipratipada (Saturday)
+    date(2027, 11, 14),  # Prakash Gurpurb Sri Guru Nanak Dev (Sunday)
+    date(2027, 12, 25),  # Christmas (Saturday)
 }
 
 
 def calendar_gap(today: date | None = None) -> str | None:
     """None while NSE_HOLIDAYS covers this year (and, from December, next year); else what is missing. Review 3 Nov
-    2026 (pipeline H1): the list ends at 2026-12-25, so 26 Jan 2027 (Republic Day) would read as a trading day --
+    2026 (pipeline H1): the list then ended at 2026-12-25 (2027 added 22 Dec 2026; it now ends at 2027-12-25), so a
+    missing year makes its holidays (e.g. Republic Day) read as trading days --
     intraday polling, paper matching, SIP orders and a "missed post-market" alarm on a closed market. NSE publishes
     the next year's list each December; this only says it is missing, it never guesses the dates."""
     today = today or date.today()
@@ -100,6 +123,7 @@ NSE_SPECIAL_SESSIONS = {
 # Muhurat fell on a working day that is not a holiday, so it is a session.)
 NSE_MUHURAT_SESSIONS = {
     date(2026, 11, 8),   # Diwali Laxmi Pujan (Sunday)
+    date(2027, 10, 29),  # Diwali Laxmi Pujan (Friday holiday; NSE/CMTR/78111, timings to be notified)
 }
 
 
