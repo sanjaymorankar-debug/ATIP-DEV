@@ -439,6 +439,12 @@ def funds(conn) -> dict:
     v["pools_cash"] = round(sum(float(x["pool"]["cash"]) for x in pools), 2)
     v["pools_equity"] = round(sum(float(x["pool"]["equity"]) for x in pools), 2)
     v["outside_pools_cash"] = round(v["cash"] - v["pools_cash"], 2) if v.get("cash") is not None else None
+    try:                                    # 22 Dec 2026: idle cash parked in a liquid ETF (orders/cash_parking.py)
+        from orders.cash_parking import holding
+        h = holding(conn)
+        v["parked_symbol"], v["parked_value"], v["parking_income"] = h["symbol"], h["value"], h["income"]
+    except Exception:
+        v["parked_symbol"] = v["parked_value"] = v["parking_income"] = None
     a = out["ACTUAL"]
     try:
         d = conn.execute("SELECT MAX(date) FROM portfolio_holdings").fetchone()[0]

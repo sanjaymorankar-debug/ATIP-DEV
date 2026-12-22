@@ -53,7 +53,7 @@ ON_FIRST_USE = (
     "data.participant_oi:ensure_tables", "data.preopen:ensure_tables", "data.total_return:ensure_table",
     "enterprise.session_reports:ensure_tables", "execution.options_paper:ensure_tables",
     "ml.meta_label:ensure_tables", "ops.compliance:ensure_tables", "ops.preopen_health:ensure_table",
-    "ops.regulatory:ensure", "orders.algo_gtt:ensure_table", "orders.broker:_ensure_order_log_table",
+    "ops.regulatory:ensure", "orders.algo_gtt:ensure_table", "orders.cash_parking:ensure_tables", "orders.broker:_ensure_order_log_table",
     "orders.paper:ensure_tables", "orders.rules:_ensure_table", "orders.session_engine:ensure_tables",
     "orders.sessions:ensure_tables", "pipeline.operating_schedule:ensure_tables", "pipeline.recover:ensure_table",
     "portfolio.ab_report:ensure_table", "portfolio.cash_flows:ensure_table", "portfolio.post_market_rca:ensure_table",

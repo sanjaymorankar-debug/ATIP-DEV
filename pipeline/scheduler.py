@@ -1654,6 +1654,7 @@ def _schedule_w29_jobs():
     _schedule_w35_jobs()
     schedule.every().day.at("16:20").do(_w37_options_settle)           # W37 (ENT-15)
     schedule.every().day.at("15:15").do(_after_fall_options)           # 15 Dec 2026: after-fall playbook (paper)
+    schedule.every().day.at("15:20").do(_cash_parking)                 # 22 Dec 2026: idle paper cash -> liquid ETF
     schedule.every().day.at("08:10").do(_w37_vault_expiry)             # W37 (ENT-06)
     schedule.every().day.at("07:50").do(_w38_compliance)              # W38 (SEC-05)
     _schedule_w39_jobs()
@@ -1979,6 +1980,25 @@ def _after_fall_options():
             run_job("after_fall_options", after_fall_run)
     except Exception as e:
         log.warning(f"  After-fall options: {e}")
+
+
+def _cash_parking():
+    """22 Dec 2026 (owner: "use idle cash to increase profit", Phase 1): the paper cash no session owns, above the
+    capital plan's buffer and the after-fall playbook's keep, goes into a growth-type liquid ETF; rank-fill sessions
+    named in retire_when_flat hand their pool back once flat (orders/cash_parking.py). PAPER only. Off unless
+    config.json cash_parking.enabled; quiet (no pipeline_log row) while off."""
+    if not is_market_day():
+        return
+    try:
+        from orders.cash_parking import run_scheduled, settings as cp_settings
+        try:
+            on = cp_settings()["enabled"]
+        except ValueError:                           # a bad figure in its block: run_job records and alerts it
+            on = True
+        if on:
+            run_job("cash_parking", run_scheduled)
+    except Exception as e:
+        log.warning(f"  Cash parking: {e}")
 
 
 def _w37_vault_expiry():

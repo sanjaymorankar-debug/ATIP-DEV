@@ -58,6 +58,8 @@ def _isolated(tmp_path, monkeypatch):
     # Strategy v2 (19 Nov 2026 loss RCA) is OFF unless config.json turns it on: never the live file in a test.
     monkeypatch.setattr("orders.strategy_v2.CONFIG_PATH", tmp_path / "no-strategy-v2" / "config.json")
     monkeypatch.setattr("orders.price_guard.CONFIG_PATH", tmp_path / "no-price-guard" / "config.json")
+    # Cash parking (22 Dec 2026) is OFF unless config.json turns it on: never the live file in a test.
+    monkeypatch.setattr("orders.cash_parking.CONFIG_PATH", tmp_path / "no-cash-parking" / "config.json")
     monkeypatch.setattr("orders.rotation.CONFIG_PATH", tmp_path / "no-rotation" / "config.json")
     # The after-fall options playbook (15 Dec 2026) is OFF unless config.json turns it on: never the live file in a test.
     monkeypatch.setattr("strategy.after_fall_options.CONFIG_PATH", tmp_path / "no-after-fall" / "config.json")

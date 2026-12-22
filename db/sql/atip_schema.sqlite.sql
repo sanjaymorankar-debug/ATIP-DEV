@@ -5,7 +5,7 @@
 -- + ops.migrations.apply() + the tables created on first use). Do not edit by hand:
 -- change the code and run `python tools/schema_sql.py`.
 --
--- 294 tables, 131 indexes, 16 append-only triggers, and seed rows: schema_migrations (8), weight_config (106).
+-- 295 tables, 131 indexes, 16 append-only triggers, and seed rows: schema_migrations (8), weight_config (106).
 --
 -- You normally DON'T need this: ATIP creates its own database on first
 -- start (python main.py). Use it to pre-build atip_data/atip.db:
@@ -144,6 +144,18 @@ CREATE TABLE bulk_deals (
         id INTEGER PRIMARY KEY AUTOINCREMENT, symbol TEXT NOT NULL, date DATE NOT NULL,
         net_value_cr REAL, deal_count INTEGER DEFAULT 0, source TEXT,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, UNIQUE(symbol,date));
+CREATE TABLE cash_parking_log (
+            id        TEXT PRIMARY KEY,
+            at        TEXT,
+            action    TEXT,
+            symbol    TEXT,
+            qty       INTEGER,
+            price     REAL,
+            amount    REAL,
+            status    TEXT,
+            order_id  TEXT,
+            note      TEXT
+        );
 CREATE TABLE compliance_result (
         run_id TEXT NOT NULL, check_id TEXT NOT NULL, title TEXT, status TEXT NOT NULL, detail TEXT,
         evidence_json TEXT, PRIMARY KEY (run_id, check_id));

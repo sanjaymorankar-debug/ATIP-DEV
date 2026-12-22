@@ -86,6 +86,7 @@ _O += " portfolio_cash_flows"                  # owner item 8 (16 Nov 2026): dep
 _O += (" paper_option_strategy_position paper_option_strategy_leg paper_option_strategy_trade "
        "paper_option_strategy_mark")
 _O += " paper_option_after_fall_log"          # 15 Dec 2026: the after-fall playbook's decisions (owner's paper trial)
+_O += " cash_parking_log"                     # 22 Dec 2026: idle paper cash parked in a liquid ETF (orders/cash_parking.py)
 _P += (" ai_usage_log audit_export broker_health_check ops_restore_drill ops_rollback_drill ml_health_check "
        "live_feed_status enterprise_mfa_recovery")
 # child -> (parent table, child column, parent column)

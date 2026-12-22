@@ -35,6 +35,7 @@ from portfolio.pnl import _table_exists, mark_price
 log = logging.getLogger(__name__)
 
 PERIODS = ("day", "week", "month")
+PARK_SESSION = "PARK"                       # paper_order.tag ATIP-PARK: orders/cash_parking.py
 
 
 def _fills(conn) -> list[dict]:
@@ -231,7 +232,9 @@ def report(conn, scope: str = "all", by: str = "day", end: date | None = None) -
             t["mark"] = m
             t["unrealised"] = round(m * t["held_qty"] - cost_left, 2) if m is not None else None
     equity = days[-1]["equity"] if days else opening
-    closed = [t for t in trips if t["closed"]]
+    # 22 Dec 2026: idle cash parked in a liquid ETF (orders/cash_parking.py, tag ATIP-PARK) is not a trade: it stays in
+    # the equity, the booked and the unrealised figures, but never in the trade counts or the win rate.
+    closed = [t for t in trips if t["closed"] and t["session"] != PARK_SESSION]
     wins = sum(1 for t in closed if t["net"] > 0)
     pools = [s for s in sessions.list_sessions(conn)["sessions"] if s.get("pool")]
     try:                                    # what auto-pick would do now, or why each session waits
@@ -241,6 +244,8 @@ def report(conn, scope: str = "all", by: str = "day", end: date | None = None) -
     except Exception as e:
         log.warning(f"  auto-pick status unavailable: {e}")
         picks, hold_cut = {}, None
+    trades = [t for t in trips if t["session"] != PARK_SESSION]
+    parking = [t for t in trips if t["session"] == PARK_SESSION]
     for t in trips:
         for k in ("buy_value", "sell_value", "charges", "net"):
             t[k] = round(t[k], 2)
@@ -253,9 +258,11 @@ def report(conn, scope: str = "all", by: str = "day", end: date | None = None) -
             "booked": round(sum(t["net"] for t in trips), 2),
             "unrealised": round(sum(t.get("unrealised") or 0 for t in trips if t["held_qty"] > 0), 2),
             "charges": round(sum(f["fees"] for f in fills), 2),
-            "trades": len(trips), "closed": len(closed), "open": len(trips) - len(closed), "wins": wins,
+            "trades": len(trades), "closed": len(closed), "open": len(trades) - len(closed), "wins": wins,
             "win_rate_pct": round(wins / len(closed) * 100, 1) if closed else None,
-            "periods": rollup(days, trips, by), "trade_list": sorted(trips, key=lambda t: t["opened"], reverse=True),
+            "periods": rollup(days, trades, by), "trade_list": sorted(trades, key=lambda t: t["opened"], reverse=True),
+            "parking": {"trips": len(parking), "booked": round(sum(t["net"] for t in parking), 2),
+                        "unrealised": round(sum(t.get("unrealised") or 0 for t in parking if t["held_qty"] > 0), 2)},
             "sessions": [{"id": s["id"], "name": s["name"], "mode": s["mode"], "status": s["status"],
                           "target_pct": s.get("target_pct"), "stop_pct": s.get("stop_pct"),
                           "auto_pick": bool(s.get("auto_pick")), "pick": picks.get(s["id"]), **s["pool"]}
