@@ -8,6 +8,9 @@
     the books               the holding and its income from its own fills; the P&L page keeps the parking trip out
                             of its win rate; the ledger shows the parked value; reconciliation explains the fills
 
+Phase 2 (sweep_sessions): the cash in hand above `keep` is parked, the sessions' idle cash included; parked money
+counts as spare cash; a PAPER buy that finds the cash in hand short sells just enough of it first (orders/broker).
+
 Orders run orders.broker -> orders.paper for real on a throwaway database (the `paper` fixture)."""
 
 import json
@@ -148,7 +151,9 @@ def test_park_buys_with_the_spare_cash_only_and_logs_it(cp):
     assert h["qty"] == 398 and h["cost"] == 39800.0 and h["value"] == 39800.0 and h["income"] == 0.0
     after = _spare()
     assert after["sessions"] == before["sessions"]                    # no session's cash moved
-    assert after["spare"] == pytest.approx(50000 - 39800)
+    assert after["paper_balance"] == pytest.approx(100000 - 39800) and after["parked"] == 39800.0
+    assert after["spare"] == pytest.approx(50000)                     # parked money is still spare cash (Phase 2)
+    assert _do(CP.parkable)["parkable"] < 1000                        # and is not parked twice (Rs 200 rounding)
     c = _conn()
     try:
         tag = c.execute("SELECT tag FROM paper_order WHERE symbol = ?", (SYM,)).fetchone()[0]
@@ -314,3 +319,124 @@ def test_the_scheduler_runs_it_at_15_20():
     src = (Path(__file__).resolve().parents[1] / "pipeline" / "scheduler.py").read_text()
     assert 'schedule.every().day.at("15:20").do(_cash_parking)' in src
     assert 'run_job("cash_parking", run_scheduled)' in src
+
+
+# -- Phase 2: the sessions' idle cash -----------------------------------------------------------------------------------
+
+def _sweep(cp, keep=10000, pools=True):
+    import orders.cash_parking as CP
+    if pools:
+        _pools(2)                                       # S1, S2: Rs 25,000 each of the Rs 1,00,000
+    cp.set_cfg(sweep_sessions=True, keep=keep)
+    room = _do(CP.parkable)
+    assert room["mode"] == "sweep" and room["parkable"] == 100000 - keep
+    plan = _do(CP.park, ack=True)
+    assert sum(o["filled"] for o in plan["orders"]) == 897            # floor(90,000 / 100.3)
+    return CP
+
+
+def test_sweep_parks_the_sessions_idle_cash_and_their_books_do_not_move(cp):
+    from orders import sessions
+    _pools(2)
+    before = {sid: _do(sessions.ledger, sid)["cash"] for sid in ("S1", "S2")}
+    _sweep(cp, pools=False)
+    sp = _spare()
+    assert sp["paper_balance"] == pytest.approx(100000 - 89700) and sp["parked"] == 89700.0
+    assert sp["spare"] == pytest.approx(50000) and sp["over_allocated"] == 0
+    assert {sid: _do(sessions.ledger, sid)["cash"] for sid in ("S1", "S2")} == before
+
+
+def test_a_session_buy_sells_parked_cash_first(cp):
+    from orders.broker import place_buy_order
+    CP = _sweep(cp)
+    cp.prices["ACME"] = 100.0
+    r = place_buy_order("ACME", 240, order_type="LIMIT", price=100.0, confirm=True, tag="ATIP-S1",
+                        reference_price=100.0)                     # Rs 24,000: more than the Rs 10,300 in hand
+    assert r["status"] == "PLACED"
+    c = _conn()
+    try:
+        buy = c.execute("SELECT status, filled_qty FROM paper_order WHERE symbol = 'ACME'").fetchone()
+        raise_row = c.execute("SELECT action, status, qty FROM cash_parking_log WHERE action = 'RAISE'").fetchone()
+        sells = c.execute("SELECT COUNT(*) FROM paper_order WHERE symbol = ? AND transaction_type = 'SELL'",
+                          (SYM,)).fetchone()[0]
+    finally:
+        c.close()
+    assert tuple(buy) == ("TRADED", 240) and sells == 1
+    assert raise_row[0] == "RAISE" and raise_row[1] == "PLACED" and raise_row[2] == 140   # ceil((24,196 - 10,300) / 99.7)
+    h = _do(CP.holding)
+    assert h["qty"] == 897 - 140
+    c = _conn()
+    try:                                    # the buy is S1's (its book counts it once a rule of S1 places it)
+        assert c.execute("SELECT session_id FROM order_log WHERE symbol = 'ACME'").fetchone()[0] == "S1"
+    finally:
+        c.close()
+    assert _spare()["over_allocated"] == 0
+
+
+def test_no_sale_when_the_cash_in_hand_is_enough(cp):
+    from orders.broker import place_buy_order
+    _sweep(cp)
+    cp.prices["ACME"] = 100.0
+    r = place_buy_order("ACME", 50, order_type="LIMIT", price=100.0, confirm=True, tag="ATIP-S1", reference_price=100.0)
+    assert r["status"] == "PLACED"
+    c = _conn()
+    try:
+        assert c.execute("SELECT COUNT(*) FROM cash_parking_log WHERE action = 'RAISE'").fetchone()[0] == 0
+    finally:
+        c.close()
+
+
+def test_ensure_cash_does_nothing_without_a_reason(cp, monkeypatch):
+    import orders.cash_parking as CP
+    assert CP.ensure_cash("ACME", 50000) is None                     # nothing parked
+    _sweep(cp)
+    assert CP.ensure_cash(SYM, 50000) is None                        # the parking ETF itself
+    assert CP.ensure_cash("ACME", 0) is None
+    assert CP.ensure_cash("ACME", 5000) is None                      # cash in hand covers it
+    monkeypatch.setattr(CP, "_paper", lambda: False)
+    assert CP.ensure_cash("ACME", 50000) is None                     # not PAPER
+
+
+def test_a_failed_sale_leaves_the_funds_check_to_refuse(cp, monkeypatch):
+    import orders.broker as B
+    _sweep(cp)
+    cp.prices["ACME"] = 100.0
+    monkeypatch.setattr(B, "place_sell_order", lambda *a, **k: {"status": "FAILED", "error": "test"})
+    r = B.place_buy_order("ACME", 240, order_type="LIMIT", price=100.0, confirm=True, tag="ATIP-S1",
+                          reference_price=100.0)
+    assert r["status"] == "BLOCKED_INSUFFICIENT_FUNDS"
+    c = _conn()
+    try:
+        assert tuple(c.execute("SELECT action, status FROM cash_parking_log WHERE action = 'RAISE'").fetchone()) \
+            == ("RAISE", "FAILED")
+    finally:
+        c.close()
+
+
+def test_the_funds_page_counts_parked_money_outside_the_pools(cp):
+    from accounting import ledger
+    _sweep(cp)
+    v = _do(ledger.funds)["VIRTUAL"]
+    assert v["parked_value"] == 89700.0 and v["outside_pools_cash"] == pytest.approx(50000)
+
+
+def test_end_to_end_a_session_entry_buys_its_whole_cash_after_the_sweep(cp):
+    """A real session rule (orders.rules -> orders.broker -> orders.paper): S1's entry fires with only Rs 10,300 in
+    hand, the parking ETF is sold first, S1 buys with its whole Rs 25,000 and its book is exactly as without parking."""
+    import orders.cash_parking as CP
+    from orders import rules
+    from tests.test_session_pools import _entry, _ledger, _pool, _tick
+    _pool("S1")
+    cp.set_cfg(sweep_sessions=True, keep=10000)
+    _do(CP.park, ack=True)
+    assert _spare()["paper_balance"] == pytest.approx(100000 - 89700)
+    r = _entry()
+    _tick(cp, ACME=100.0)
+    e = rules.get_rule(r["id"])
+    assert e["status"] == rules.EXECUTED and e["execution_quantity"] == 250            # 25,000 / 100: whole cash
+    L = _ledger()
+    assert L["cash"] == 0 and L["open"][0]["qty"] == 250
+    assert _do(CP.holding)["qty"] < 897                                               # some ETF was sold for it
+    _tick(cp, ACME=103.0)                                                            # the target: all 250 go
+    L = _ledger()
+    assert L["open"] == [] and L["cash"] == 25750 and (L["closed"], L["wins"]) == (1, 1)

@@ -881,9 +881,21 @@ def spare_paper_cash(conn) -> dict:
         balance = float(settings()["paper_opening_balance"])
     pools = {s["id"]: float(s["pool"]["cash"]) for s in list_sessions(conn)["sessions"] if s.get("pool")}
     held = round(sum(pools.values()), 2)
+    # 22 Dec 2026 (cash parking, orders/cash_parking.py): money parked in the liquid ETF is cash -- it is sold the moment
+    # a buy needs it -- so it counts here at its mark (at cost without one). paper_balance stays the cash in hand.
+    parked = 0.0
+    try:
+        from orders.cash_parking import holding
+        h = holding(conn)
+        if h["qty"]:
+            parked = float(h["value"] if h["value"] is not None else h["cost"])
+    except Exception as e:
+        log.warning(f"  parked cash unreadable, counted as 0: {e}")
+    cash_like = balance + parked
     # CAP-01 (16 Nov 2026): the sessions holding more cash than the paper account is shown, not hidden behind spare 0
-    return {"paper_balance": round(balance, 2), "sessions_cash": held, "spare": round(max(0.0, balance - held), 2),
-            "over_allocated": round(max(0.0, held - balance), 2), "sessions": pools}
+    return {"paper_balance": round(balance, 2), "parked": round(parked, 2), "sessions_cash": held,
+            "spare": round(max(0.0, cash_like - held), 2),
+            "over_allocated": round(max(0.0, held - cash_like), 2), "sessions": pools}
 
 
 NEW_SESSION_LIKE = "S5"             # a new session copies the control: the owner's own rules (stop 2 %, trail +3 % / 1 %)

@@ -1339,7 +1339,7 @@ def accounting(conn, q: dict, root="", app=False) -> str:
             ("Paper account cash", K.money(v.get("cash"))), ("Invested at cost", K.money(v.get("invested_at_cost"))),
             ("Invested at market", K.money(v.get("invested_at_market"))), ("Cumulative deployed (all buys)", K.money(v.get("cumulative_deployed"))),
             ("Allocated to session pools", K.money(v.get("allocated_to_pools"))), ("Pools' cash now", K.money(v.get("pools_cash"))),
-            ("Pools' equity now", K.money(v.get("pools_equity"))), ("Paper cash outside the pools", K.money(v.get("outside_pools_cash"))),
+            ("Pools' equity now", K.money(v.get("pools_equity"))), ("Paper cash outside the pools (parked money counted as cash)", K.money(v.get("outside_pools_cash"))),
             (f"Idle cash parked in {e(v.get('parked_symbol') or 'a liquid ETF')}", K.money(v.get("parked_value"))),
             ("Parking income (after charges)", K.money(v.get("parking_income")))]) +
             '</div><div class="ax-card"><h2>Actual (broker) <span class="ax-st warn">ACTUAL</span></h2>' + K.kv([

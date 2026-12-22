@@ -394,6 +394,8 @@ def test_order_paths_are_untouched():
     # argument and settle_strategy_positions an optional strategy_id; called without them they do what they did.
     # The owner's 22 Dec idle-cash Phase 1 adds orders/cash_parking.py (PAPER only, OFF until config.json turns it on): it
     # parks the spare paper cash in a liquid ETF through the unchanged broker path and ends flat rank-fill pools.
+    # Phase 2 (same day) changes broker.py and paper.py on purpose (a PAPER buy short of cash in hand sells parked ETF
+    # first, a no-op when nothing is parked) and sessions.py (spare_paper_cash counts parked money as cash).
     allowed = {"orders/cash_parking.py", "orders/price_guard.py", "orders/rotation.py", "orders/autopick.py", "orders/session_board.py", "orders/rules.py", "orders/broker.py", "orders/sessions.py",
                "orders/risk.py", "orders/entry_guards.py", "orders/ticks.py", "orders/arms.py", "orders/algo_gtt.py",
                "orders/paper.py", "orders/capital_plan.py", "orders/session_engine.py", "orders/strategy_v2.py",

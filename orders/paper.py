@@ -472,6 +472,16 @@ class PaperBroker:
 
         if transaction_type == "BUY":
             if self.balance < value + brokerage:
+                # 22 Dec 2026 (cash parking Phase 2): money parked in the liquid ETF is cash. Sell just enough of it
+                # first (orders/cash_parking.ensure_cash) -- the exact need is known only here, at the fill, for an
+                # entry that reached the broker with no estimate. A no-op when nothing is parked.
+                try:
+                    self.conn.commit()
+                    from orders.cash_parking import ensure_cash
+                    ensure_cash(sym, value + brokerage)
+                except Exception as e:
+                    log.warning(f"  paper: cash parking could not raise cash for {sym}: {e}")
+            if self.balance < value + brokerage:
                 return self._reject(oid, sym, security_id, exchange_segment, transaction_type,
                                     qty, order_type, product_type, price,
                                     f"insufficient paper funds: have {self.balance:,.2f}, "

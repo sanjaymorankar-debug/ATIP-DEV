@@ -26,10 +26,22 @@ config.json:
                      "keep": 25000,                  # rupees above the buffer left in cash
                      "min_order": 5000,              # smaller amounts wait for the next run
                      "max_order": 95000,             # one order at most this much (max_order_value is 1,00,000)
-                     "retire_when_flat": []}         # e.g. ["S1","S5","S6","S7","S8","S9","S13"]
+                     "retire_when_flat": [],         # e.g. ["S1","S5","S6","S7","S8","S9","S13"]
+                     "sweep_sessions": false}        # Phase 2: park the sessions' idle cash too
 
-Daily run 15:20 IST on market days (pipeline/scheduler.py), after the 15:15 after-fall playbook. Nothing is ever
-sold back automatically in this phase: `unpark` is the owner's command.
+Daily run 15:20 IST on market days (pipeline/scheduler.py), after the 15:15 after-fall playbook.
+
+Phase 2 (owner 22 Dec 2026, "Build Phase 2"): `sweep_sessions` true parks every rupee of cash in hand above `keep`,
+the sessions' idle cash (the T1 retest sessions sit in cash ~75 % of the time) and the capital plan's buffer
+included. Parked money is cash to every reader (orders/sessions.spare_paper_cash counts it at its mark), and
+ensure_cash() sells just enough of it when the cash in hand is short of a buy, so a session never finds less money
+than its own book says it has. It is called twice on the way: by orders/broker before its funds check (the buy's
+estimate, or the price its trigger fired at), and by the paper broker at the fill, where the exact cost is known
+(an entry that reached the broker with no estimate). A session's ledger, sizing and win
+rate are untouched: the parking income is the account's, shown on its own line. `keep` stays in cash for the
+after-fall options book (execution/options_paper.py pays from the cash in hand and is not routed through the broker).
+Without sweep_sessions only the spare cash is parked (Phase 1); ensure_cash still sells if a buy ever finds the cash
+short while something is parked.
 
 CLI (dry run unless --ack):
     python -m orders.cash_parking status
@@ -52,7 +64,7 @@ CONFIG_PATH = Path("atip_data") / "config.json"
 KEY = "cash_parking"
 TAG = "ATIP-PARK"
 DEFAULTS = {"enabled": False, "symbol": "LIQUIDCASE", "keep": 25000.0, "min_order": 5000.0, "max_order": 95000.0,
-            "retire_when_flat": []}
+            "retire_when_flat": [], "sweep_sessions": False}
 MAX_ORDERS_PER_RUN = 10
 PRICE_MARGIN = 1.003            # paper slippage (5 bps) + tick rounding + buy charges, so a buy never spends more
 
@@ -64,7 +76,8 @@ def settings() -> dict:
         raw = {}
     out = dict(DEFAULTS)
     out.update({k: v for k, v in raw.items() if not str(k).startswith("_")})
-    out["enabled"] = out["enabled"] is True or str(out["enabled"]).strip().lower() in ("1", "true", "on", "yes")
+    for k in ("enabled", "sweep_sessions"):
+        out[k] = out[k] is True or str(out[k]).strip().lower() in ("1", "true", "on", "yes")
     out["symbol"] = str(out["symbol"] or "").strip().upper()
     if not out["symbol"]:
         raise ValueError(f"{KEY}.symbol is empty")
@@ -158,19 +171,22 @@ def holding(conn, symbol: str | None = None) -> dict:
 
 
 def parkable(conn, s: dict | None = None) -> dict:
-    """How much may be parked now: spare paper cash, less the capital plan's buffer, less `keep`."""
+    """How much more may be parked now, never more than the cash in hand less `keep`.
+    Phase 1: the spare cash (parked money counted as cash) less the capital plan's buffer less `keep` may sit parked in
+    all; what is parked already is taken off. Phase 2 (sweep_sessions): all the cash in hand above `keep`."""
     from orders import capital_plan, sessions
     s = s or settings()
     sp = sessions.spare_paper_cash(conn)
-    out = {"spare": sp["spare"], "buffer": 0.0, "keep": s["keep"], "over_allocated": sp.get("over_allocated", 0.0)}
+    in_hand, parked = sp["paper_balance"], sp.get("parked", 0.0)
+    out = {"cash_in_hand": in_hand, "parked": parked, "spare": sp["spare"], "buffer": 0.0, "keep": s["keep"],
+           "over_allocated": sp.get("over_allocated", 0.0), "mode": "sweep" if s["sweep_sessions"] else "spare"}
     cp = capital_plan.configured()
     if cp:
-        h = capital_plan.headroom(conn, cp)
-        out["buffer"] = h["buffer"]
-        free = h["headroom"]
-    else:
-        free = sp["spare"]
-    out["parkable"] = round(max(0.0, free - s["keep"]), 2)
+        out["buffer"] = capital_plan.headroom(conn, cp)["buffer"]
+    room = in_hand - s["keep"]
+    if not s["sweep_sessions"]:
+        room = min(room, sp["spare"] - out["buffer"] - s["keep"] - parked)
+    out["parkable"] = round(max(0.0, room), 2)
     return out
 
 
@@ -318,6 +334,65 @@ def unpark(conn, amount: float | None = None, all_: bool = False, ack: bool = Fa
     plan["orders"].append({"qty": qty, "filled": fq, "price": fp, "status": r.get("status"), "paper": pst,
                            "order_id": oid, "log": row["id"]})
     return plan
+
+
+RAISE_MARGIN = 1.004            # the buy's fill, slippage and charges over its estimate
+RAISE_FLOOR = 100.0
+SELL_HAIRCUT = 0.997            # a sale fills under the mark (slippage) and pays charges
+
+
+def ensure_cash(symbol: str, needed: float) -> dict | None:
+    """orders/broker, before a PAPER buy of `symbol` worth `needed`: when the cash in hand is short of it and money is
+    parked, sell just enough of the parking ETF first (up to 3 tries, for a partial fill). None when nothing was
+    needed. A failure is logged and the buy goes on to the funds check, which refuses it as before."""
+    from db.schema import get_connection
+    from orders.broker import place_sell_order
+    try:
+        s = settings()
+    except ValueError as e:
+        log.warning(f"  cash parking settings unreadable ({e}): nothing raised")
+        return None
+    if str(symbol or "").upper() == s["symbol"] or not _paper() or not needed or needed <= 0:
+        return None
+    conn = get_connection()
+    try:
+        ensure_tables(conn)
+        h = holding(conn, s["symbol"])
+        if h["qty"] <= 0:
+            return None
+        want = float(needed) * RAISE_MARGIN + RAISE_FLOOR
+        tries = []
+        for _ in range(3):
+            r0 = conn.execute("SELECT balance FROM paper_account WHERE id = 1").fetchone()
+            cash = float(r0[0]) if r0 else 0.0
+            h = holding(conn, s["symbol"])
+            if cash >= want or h["qty"] <= 0:
+                break
+            px = h["mark"] or _price(conn, s["symbol"])
+            if not px:
+                _log(conn, "RAISE", "FAILED", s["symbol"], None, None, want - cash,
+                     note=f"no price for {s['symbol']}: Rs {want - cash:,.2f} short for a {symbol} buy")
+                break
+            units = min(h["qty"], int(math.ceil((want - cash) / (px * SELL_HAIRCUT))))
+            r = place_sell_order(s["symbol"], units, order_type="MARKET", product_type="CNC", confirm=True, tag=TAG)
+            oid = r.get("order_id")
+            fq, fp, pst = _fill(conn, oid)
+            _log(conn, "RAISE", r.get("status"), s["symbol"], fq or units, fp, (fq * fp) if fp else None, oid,
+                 f"for a {symbol} buy of Rs {float(needed):,.2f}; cash in hand was Rs {cash:,.2f}"
+                 + (f" ({_why(r) or pst})" if not fq else ""))
+            tries.append({"units": units, "filled": fq, "price": fp, "status": r.get("status")})
+            if r.get("status") != "PLACED" or not fq:
+                break
+        if not tries:
+            return None
+        r1 = conn.execute("SELECT balance FROM paper_account WHERE id = 1").fetchone()
+        return {"symbol": s["symbol"], "for": symbol, "needed": round(float(needed), 2), "orders": tries,
+                "cash_after": round(float(r1[0]) if r1 else 0.0, 2)}
+    except Exception as e:
+        log.warning(f"  cash parking could not raise cash for a {symbol} buy: {e}")
+        return None
+    finally:
+        conn.close()
 
 
 def run(conn=None, ack: bool = True) -> dict:

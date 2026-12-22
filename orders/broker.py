@@ -304,6 +304,23 @@ def _place_order_inner(symbol, transaction_type, quantity, order_type="MARKET",
         return {"status": "FAILED", "error": msg}
     from orders.sessions import pool_of_tag
     pool = pool_of_tag(conn, tag)
+    # 22 Dec 2026 (cash parking Phase 2, orders/cash_parking.py): idle cash parked in a liquid ETF is cash to every
+    # session; when the cash in hand is short of this buy, just enough of it is sold first. Nothing happens when nothing
+    # is parked or the cash suffices; a failure leaves the funds check below to refuse the buy, as before. The buy's
+    # value: the estimate, else the price the trigger fired at (a rule's entry with no quote to estimate from), else
+    # its limit.
+    park_need = float(est_value or 0) or (float(reference_price) * float(quantity) if reference_price else 0.0) or \
+        (float(price) * float(quantity) if price else 0.0)
+    if transaction_type == "BUY" and confirm and env == PAPER and park_need > 0:
+        try:
+            conn.commit()                    # no open transaction on this connection while the sale writes
+            from orders.cash_parking import ensure_cash
+            raised = ensure_cash(symbol, park_need)
+            if raised:
+                log.info(f"  cash parking: sold {sum(o.get('filled') or 0 for o in raised['orders'])} "
+                         f"{raised['symbol']} for this buy; cash in hand Rs.{raised['cash_after']:,.2f}")
+        except Exception as e:
+            log.warning(f"  cash parking: could not raise cash for this buy ({e})")
     if transaction_type == "BUY":
         funds = check_funds(est_value)
         if pool and est_value:              # session engine (18 Nov 2026): the session's own balance decides
