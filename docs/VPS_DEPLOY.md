@@ -94,6 +94,18 @@ Exit codes:
 * 4: rolled back.
 * 5: look now.
 
+## "Continue with bkesari.com" on the login page
+
+`enterprise/hub_login.py`. Off until two settings are in ATIP's env file: `ATIP_HUB_SECRET` (the hub has the same value)
+and `ATIP_HUB_LOGINS` ("email=ATIP username,..."). The bkesari-platform script writes both sides and shows no secret:
+
+```bash
+sudo bash /tmp/update-bkesari.sh atip "<email>=<ATIP username>,<email>=<ATIP username>"
+```
+
+It does not restart ATIP. Run it just before a deploy, or follow it with `restart --authorize --wait`. To switch it off,
+remove the two lines from the env file and restart. The ATIP account decides the role; password login keeps working.
+
 ## Standing rules it keeps
 
 * It never edits `config.json`, the env file, the database contents or orders.

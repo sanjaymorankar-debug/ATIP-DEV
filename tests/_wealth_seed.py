@@ -1,7 +1,7 @@
 """
 Deterministic synthetic market + investor for the W11-W17 wealth tests.
 
-seed_market(conn): 260 weekday sessions ending on the last weekday before today of
+seed_market(conn): 260 sessions (NSE trading days) ending on the last one before today of
     NIFTY50 (steady +0.03%/day with a mild wave), ACME (+0.05%/day), GOLDBEES and
     LIQUIDBEES, plus market_health, ai_scores and global_markets rows so the tactical
     signals have data. No randomness: every run sees the same numbers.
@@ -26,10 +26,13 @@ ANSWERS = {"age": 38, "dependents": 2, "employment": "SALARIED_PRIVATE", "monthl
 
 
 def sessions(n=260, end=None):
+    # Trading days, not weekdays: prices on a holiday are dropped (backtest/data.py), so on the Monday after a Friday
+    # holiday (28 Dec 2026, after Christmas) the last "session" had no bar and the quant factors said NO_DATA.
+    from utils.trading_calendar import is_trading_day
     d = end or date.today() - timedelta(days=1)
     out = []
     while len(out) < n:
-        if d.weekday() < 5:
+        if is_trading_day(d):
             out.append(d)
         d -= timedelta(days=1)
     return sorted(out)

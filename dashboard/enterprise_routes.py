@@ -6,6 +6,7 @@ answers 503 -- ATIP stays single-user.
 
   public   GET  /api/enterprise/status
            POST /api/auth/login        {username, password, tenant_id?} -> token + HttpOnly cookie
+           GET/POST /api/auth/hub      ?ticket=  signed by bkesari.com (enterprise/hub_login.py); POST adds an MFA code
            POST /api/auth/register     {username, password, email, tenant_name}  (allow_self_registration)
            POST /api/auth/reset        {reset_token, new_password}
   self     GET  /api/auth/me     POST /api/auth/logout     POST /api/auth/password {old_password, new_password}
@@ -115,6 +116,69 @@ def register(app, guard, Req, get_connection, json_safe):
                         secure=cookie_secure(), path="/api/auth/refresh",
                         max_age=int(float(settings().get("refresh_days", 14)) * 86400))
         return resp
+
+    def _hub_login(request, ticket, otp=None):
+        """(session, claims) for the hub's ticket. TicketError / AuthError say why not."""
+        from enterprise import hub_login as H
+        ip = request.client.host if request.client else None
+        c = conn_ready()
+        try:
+            claims = H.read_ticket(ticket)
+            username = H.username_for(claims["email"])
+            if not username:
+                audit.record(c, "auth.login_refused", actor=claims["email"][:40], ip=ip,
+                             details={"reason": "no ATIP login for this bkesari.com sign-in"})
+                raise AuthError("Your bkesari.com sign-in has no ATIP account. Ask ATIP's owner to add it.")
+            return users.hub_login(c, username, claims["email"], ip, request.headers.get("user-agent"), otp=otp,
+                                   before_open=lambda: H.spend(claims)), claims
+        finally:
+            c.close()
+
+    def _hub_signed_in(resp, out):
+        from enterprise.config import cookie_secure
+        resp.headers["Cache-Control"] = "no-store"
+        # No refresh cookie: when this session ends, bkesari.com is asked again whether the person may still come in.
+        resp.set_cookie(COOKIE, out["token"], httponly=True, samesite="strict", secure=cookie_secure(),
+                        max_age=int(float(settings()["session_hours"]) * 3600))
+        return resp
+
+    def _hub_next(out, claims):
+        from dashboard.security import dashboard_root_path
+        from enterprise.hub_login import safe_next
+        root = dashboard_root_path()
+        return root + "/account" if out["must_change_password"] else safe_next(claims["next"], root)
+
+    @app.get("/api/auth/hub")
+    async def ent_hub(request: Req, ticket: str = None, next: str = None):
+        from enterprise import hub_login as H
+        if not enabled() or not H.configured():
+            return err("not found", 404)
+        from dashboard.security import dashboard_root_path
+        if ticket:
+            root, headers = dashboard_root_path(), {"Cache-Control": "no-store"}
+            try:
+                out, claims = _hub_login(request, ticket)
+            except (H.TicketError, AuthError) as e:
+                html = H.mfa_page(ticket, root) if str(e) == "mfa_required" else H.error_page(str(e), root)
+                return HTMLResponse(html, status_code=401, headers=headers)
+            return _hub_signed_in(HTMLResponse(H.done_page(_hub_next(out, claims))), out)
+        from urllib.parse import urlencode
+
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse(H.hub_url() + "?" + urlencode({"next": H.safe_next(next, dashboard_root_path())}),
+                                status_code=302, headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/auth/hub")
+    async def ent_hub_mfa(request: Req):
+        from enterprise import hub_login as H
+        if not enabled() or not H.configured():
+            return err("not found", 404)
+        b = await body(request)
+        try:
+            out, claims = _hub_login(request, b.get("ticket"), str(b.get("otp") or ""))
+        except (H.TicketError, AuthError) as e:
+            return err("Enter your MFA code." if str(e) == "mfa_required" else e, 401)
+        return _hub_signed_in(JSONResponse({"url": _hub_next(out, claims)}), out)
 
     @app.post("/api/auth/refresh")
     async def ent_refresh(request: Req):

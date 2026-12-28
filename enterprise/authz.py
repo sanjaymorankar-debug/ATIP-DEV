@@ -48,6 +48,7 @@ import re
 from enterprise.config import COOKIE, settings
 
 PUBLIC = [("POST", r"^/api/auth/(login|register|reset|refresh|forgot|verify-email)$"), ("GET", r"^/login$"),
+          ("GET", r"^/api/auth/hub$"), ("POST", r"^/api/auth/hub$"),     # "Sign in with bkesari": a signed ticket
           ("GET", r"^/api/notifications/unsubscribe$"),                  # W9: signed one-click link
           ("GET", r"^/api/enterprise/status$"), ("GET", r"^/favicon\.ico$"), ("GET", r"^/static/atip/"),   # bkesari VPS: login page CSS/JS
           # W8: health probes (no sensitive data) and signed inbound webhooks (HMAC-verified)
