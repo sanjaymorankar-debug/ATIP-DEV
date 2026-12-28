@@ -56,6 +56,10 @@ def render_login():
     """The sign-in page on the shell's design system (tokens, light and dark) but without the shell itself: nobody
     is signed in yet, so there is no rail, kill switch or search to show (3 Nov 2026)."""
     from dashboard.shell import head_tags
+    from enterprise.hub_login import configured
+    # Its own address carries ?next= on (set by the script below); without the script it still signs in.
+    hub = ("<p><a class='ax-btn primary' id='hub' style='display:flex;align-items:center;justify-content:center' href='/api/auth/hub'>"
+           "Continue with bkesari.com</a></p><p class='ax-muted'>or with your ATIP account</p>") if configured() else ""
     field = ('<div class="ax-field"><label for="{id}">{label}</label>'
              '<input class="ax-input" id="{id}"{attrs}></div>')
     return ("<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'><meta name='viewport' "
@@ -66,7 +70,7 @@ def render_login():
             ".ax-login .ax-btn{width:100%}.ax-login #msg{margin-top:10px;min-height:1em}</style>"
             "</head><body class='ax-native'><main class='ax-login'>"
             "<div class='ax-login-brand'><span class='ax-logo' aria-hidden='true'>A</span>ATIP</div>"
-            "<div class='ax-card'><h1>Sign in</h1><p id='st' class='ax-muted'></p><form id='lf' novalidate>"
+            "<div class='ax-card'><h1>Sign in</h1><p id='st' class='ax-muted'></p>" + hub + "<form id='lf' novalidate>"
             + field.format(id="u", label="Username", attrs=' autocomplete="username" autocapitalize="none" required')
             + field.format(id="p", label="Password", attrs=' type="password" autocomplete="current-password" required')
             + field.format(id="t", label="Tenant <span class='ax-muted'>(optional)</span>", attrs="")
@@ -76,6 +80,7 @@ def render_login():
               "<p id='msg' class='ax-err' role='alert'></p></form></div></main>"
             + _JS + r"""<script>
 j('/api/enterprise/status').then(s=>{if(!s.enabled)document.getElementById('st').textContent='Enterprise sign-in is disabled; ATIP is in single-user mode.'});
+{const h=document.getElementById('hub'),n=new URLSearchParams(location.search).get('next');if(h&&n)h.setAttribute('href',ROOT+'/api/auth/hub?next='+encodeURIComponent(n))}
 async function go(){const m=document.getElementById('msg');m.textContent='';
  try{const r=await send('POST','/api/auth/login',{username:u.value,password:p.value,tenant_id:t.value||null,otp:o.value||null});
   const next=new URLSearchParams(location.search).get('next')||'/';location=r.must_change_password?ROOT+'/account':(next.charAt(0)==='/'&&next.charAt(1)!=='/'&&next.indexOf(String.fromCharCode(92))<0?next:'/')}catch(e){m.textContent=e.message}}

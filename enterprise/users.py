@@ -181,14 +181,7 @@ def login(conn, username, password, tenant_id=None, ip=None, user_agent=None, ot
         S.verify_password(password or "", S.hash_password("x"))      # similar time either way
         audit.record(conn, "auth.login_failed", actor=(username or "")[:40], ip=ip, details={"reason": "unknown user"})
         raise generic
-    u = dict(row)
-    if u["status"] == "LOCKED" and u["locked_until"] and str(u["locked_until"]) < str(_now()):
-        conn.execute("UPDATE enterprise_user SET status='ACTIVE', failed_logins=0, locked_until=NULL WHERE user_id=?",
-                     (u["user_id"],))
-        u["status"] = "ACTIVE"
-    if u["status"] != "ACTIVE":
-        audit.record(conn, "auth.login_refused", user_id=u["user_id"], ip=ip, details={"status": u["status"]})
-        raise AuthError(f"account is {u['status']}")
+    u = _usable(conn, dict(row), ip)
     if not S.verify_password(password or "", u["password_hash"]):
         fails = (u["failed_logins"] or 0) + 1
         lock = fails >= int(s["max_failed_logins"])
@@ -198,6 +191,36 @@ def login(conn, username, password, tenant_id=None, ip=None, user_agent=None, ot
         audit.record(conn, "auth.login_failed", user_id=u["user_id"], ip=ip, details={"failed_logins": fails,
                                                                                        "locked": lock})
         raise generic
+    return _open_session(conn, u, tenant_id, ip, user_agent, otp)
+
+
+def hub_login(conn, username, email, ip=None, user_agent=None, otp=None, before_open=None) -> dict:
+    """Sign in the account the hub vouched for (enterprise/hub_login.py): every check of login() but the password.
+    before_open() runs after those checks and just before the session is made; it spends the ticket."""
+    row = conn.execute("SELECT * FROM enterprise_user WHERE username=?", ((username or "").lower(),)).fetchone()
+    if not row:
+        audit.record(conn, "auth.login_failed", actor=(username or "")[:40], ip=ip,
+                     details={"reason": "unknown user", "via": "bkesari"})
+        raise AuthError("no ATIP account is set up for this bkesari.com sign-in")
+    return _open_session(conn, _usable(conn, dict(row), ip), None, ip, user_agent, otp, via=email,
+                         before_open=before_open)
+
+
+def _usable(conn, u, ip) -> dict:
+    """The account, once an automatic lock that has run out is lifted; AuthError unless it is ACTIVE."""
+    if u["status"] == "LOCKED" and u["locked_until"] and str(u["locked_until"]) < str(_now()):
+        conn.execute("UPDATE enterprise_user SET status='ACTIVE', failed_logins=0, locked_until=NULL WHERE user_id=?",
+                     (u["user_id"],))
+        u["status"] = "ACTIVE"
+    if u["status"] != "ACTIVE":
+        audit.record(conn, "auth.login_refused", user_id=u["user_id"], ip=ip, details={"status": u["status"]})
+        raise AuthError(f"account is {u['status']}")
+    return u
+
+
+def _open_session(conn, u, tenant_id, ip, user_agent, otp, via=None, before_open=None) -> dict:
+    """The second half of a login, whoever checked the first: MFA, membership, tenant, then the session."""
+    s = settings()
     from enterprise import mfa
     if u.get("mfa_enabled"):
         if not otp:
@@ -222,11 +245,14 @@ def login(conn, username, password, tenant_id=None, ip=None, user_agent=None, ot
     t = conn.execute("SELECT status FROM enterprise_tenant WHERE tenant_id=?", (tid,)).fetchone()
     if not t or t[0] in ("DISABLED", "ARCHIVED"):
         raise AuthError(f"tenant {tid} is {t[0] if t else 'missing'}")
+    if before_open:
+        before_open()
     token, exp = _new_session(conn, u["user_id"], tid, ip, user_agent)
     refresh_token, rexp = _new_refresh(conn, u["user_id"], tid, uuid.uuid4().hex, ip)
     conn.execute("UPDATE enterprise_user SET failed_logins=0, last_login_at=? WHERE user_id=?", (_now(), u["user_id"]))
     audit.record(conn, "auth.login", tenant_id=tid, user_id=u["user_id"], actor=u["username"], ip=ip,
-                 details={"mfa": bool(u.get("mfa_enabled"))}, commit=False)
+                 details={"mfa": bool(u.get("mfa_enabled")), **({"via": "bkesari", "hub_email": via} if via else {})},
+                 commit=False)
     conn.commit()
     try:
         from enterprise.privacy import has_consent
